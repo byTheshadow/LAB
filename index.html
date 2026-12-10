@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>绘境实验室 · 生图工作台</title>
+<meta name="description" content="绘境实验室：NovelAI 批次队列、画师串库、角色组合与结果回查的纯静态工作台。">
+<meta name="referrer" content="no-referrer">
+<!--
+  connect-src 必须是 *：跨域代理的域名由用户在设置里填，构建时不可知。
+  脚本仍然只允许本站（script-src 'self'），不使用 innerHTML 渲染用户内容。
+-->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src *; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+  <noscript>这个工作台需要 JavaScript（ES modules）。</noscript>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>生图实验室 · 画师串库</title>
+<link rel="stylesheet" href="preview.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="mark">生图实验室</div>
+      <div class="sub">LIBRARY / 012</div>
+    </div>
+    <div class="top-center">
+      <div class="auto-state">
+        <span class="dot idle"></span>
+        <span class="auto-label">IDLE</span>
+        <span class="auto-count">LIBRARY</span>
+      </div>
+      <div class="top-progress"><span style="width:0"></span></div>
+      <div class="auto-next">NO QUEUE RUNNING</div>
+    </div>
+    <div class="top-right">
+      <div class="model-tag">LOCAL ONLY</div>
+      <div class="tier">OPUS</div>
+      <div class="avatar">K</div>
+    </div>
+  </header>
+
+  <main class="library">
+    <nav class="lib-nav">
+      <div class="nav-title">
+        <div class="label">LIBRARY</div>
+      </div>
+      <a class="on" href="#">画师串 <span class="count">12</span></a>
+      <a href="#">角色 <span class="count">08</span></a>
+      <a href="#">衣柜 <span class="count">05</span></a>
+      <a href="#">固定标签 <span class="count">14</span></a>
+      <a href="#">画风预设 <span class="count">06</span></a>
+      <div class="bottom">
+        <button class="btn ghost small">导入</button>
+        <button class="btn ghost small">导出</button>
+      </div>
+    </nav>
+
+    <section class="lib-main">
+      <div class="lib-head">
+        <div>
+          <h1>画师串库</h1>
+          <div class="desc">保存、复用、替换；组内只做前缀，不改正文和负向。</div>
+        </div>
+        <div class="lib-tools">
+          <input class="search" placeholder="搜索名称 / 标签 / 文本">
+          <button class="btn small">新建 / NEW</button>
+        </div>
+      </div>
+
+      <div class="artist-table">
+        <div class="artist-head">
+          <div>#</div>
+          <div>NAME</div>
+          <div>TEXT / PREFIX</div>
+          <div>TAGS</div>
+          <div>USES</div>
+        </div>
+        <div class="artist-row on">
+          <div class="idx">01</div>
+          <div class="name">雨宫 / ink-wash<span>WET INK · 12 USES</span></div>
+          <div class="text">artist:amamiya, ink wash, sumi-e, dry brush, subtle bleed, paper grain</div>
+          <div class="tags"><span class="chip">ink</span><span class="chip">mono</span></div>
+          <div class="uses"><b>12</b>USES</div>
+        </div>
+        <div class="artist-row">
+          <div class="idx">02</div>
+          <div class="name">kuro / graphite<span>PENCIL · 07 USES</span></div>
+          <div class="text">artist:kuro, graphite, rough sketch, hatching, low contrast, gray wash</div>
+          <div class="tags"><span class="chip">pencil</span></div>
+          <div class="uses"><b>07</b>USES</div>
+        </div>
+        <div class="artist-row">
+          <div class="idx">03</div>
+          <div class="name">白露 / paper<span>EDITORIAL · 05 USES</span></div>
+          <div class="text">artist:shiratsuyu, editorial illustration, flat color, negative space, print</div>
+          <div class="tags"><span class="chip">flat</span><span class="chip">print</span></div>
+          <div class="uses"><b>05</b>USES</div>
+        </div>
+        <div class="artist-row">
+          <div class="idx">04</div>
+          <div class="name">青 / watercolor<span>WATER · 03 USES</span></div>
+          <div class="text">artist:ao, watercolor, wet paper, soft edge, bloom, translucent layers</div>
+          <div class="tags"><span class="chip">water</span></div>
+          <div class="uses"><b>03</b>USES</div>
+        </div>
+        <div class="artist-row">
+          <div class="idx">05</div>
+          <div class="name">无 / clean<span>NO PREFIX · 02 USES</span></div>
+          <div class="text">—</div>
+          <div class="tags"><span class="chip dim">none</span></div>
+          <div class="uses"><b>02</b>USES</div>
+        </div>
+        <div class="artist-row">
+          <div class="idx">06</div>
+          <div class="name">雪 / silver<span>SILVER · 01 USE</span></div>
+          <div class="text">artist:yuki, silver gelatin, fine grain, high key, soft vignette</div>
+          <div class="tags"><span class="chip">silver</span></div>
+          <div class="uses"><b>01</b>USE</div>
+        </div>
+      </div>
+
+      <div class="lib-foot">
+        <span class="hint">12 条 · 本地保存 · 点击行查看详情</span>
+        <span class="hint">SORT / RECENT</span>
+      </div>
+    </section>
+
+    <aside class="detail">
+      <div class="label kicker">SELECTED / 01</div>
+      <h2>雨宫 / ink-wash</h2>
+      <div class="sub">WET INK · MONO · 12 USES · LAST 2H AGO</div>
+
+      <div class="artist-text">artist:amamiya, ink wash, sumi-e,
+dry brush, subtle bleed,
+paper grain, 1.2::contrast::</div>
+
+      <div class="detail-meta">
+        <div class="param-row"><span class="k">类型</span><span class="v">画师串 / 完整串</span></div>
+        <div class="param-row"><span class="k">标签</span><span class="v mono">ink · mono</span></div>
+        <div class="param-row"><span class="k">首次使用</span><span class="v mono">2026-12-01</span></div>
+        <div class="param-row"><span class="k">最近使用</span><span class="v mono">2 小时前</span></div>
+        <div class="param-row"><span class="k">用于</span><span class="v mono">BATCH 03 / A</span></div>
+      </div>
+
+      <div class="actions">
+        <button class="btn wide">用于新批次 / USE</button>
+        <button class="btn ghost wide">复制 / DUPLICATE</button>
+        <button class="btn ghost wide">编辑 / EDIT</button>
+        <div class="param-note">删除只移除库条目；已生成结果的画师串快照不受影响。</div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="statusbar">
+    <span>LOCAL / INDEXEDDB</span>
+    <span>ARTIST STRINGS <b>12</b></span>
+    <span>CHARACTERS <b>08</b></span>
+    <span class="right">
+      <span>IMPORT / EXPORT v1.5</span>
+      <span>v0.1 PREVIEW</span>
+    </span>
+  </footer>
+</div>
+</body>
+</html>

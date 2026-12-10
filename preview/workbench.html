@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>生图实验室 · 工作台</title>
+<link rel="stylesheet" href="preview.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="mark">生图实验室</div>
+      <div class="sub">STUDIO / 001</div>
+    </div>
+    <div class="top-center">
+      <div class="auto-state">
+        <span class="dot"></span>
+        <span class="auto-label">AUTO</span>
+        <span class="auto-count">03 / 06</span>
+      </div>
+      <div class="top-progress"><span></span></div>
+      <div class="auto-next">NEXT IN 2S</div>
+    </div>
+    <div class="top-right">
+      <div class="model-tag">V5 CURATED</div>
+      <div class="tier">OPUS</div>
+      <div class="avatar">K</div>
+    </div>
+  </header>
+
+  <main class="workbench">
+    <!-- batch groups -->
+    <aside class="pane left">
+      <div class="pane-head">
+        <div>
+          <div class="label">BATCH / 03</div>
+          <h2>批次</h2>
+        </div>
+        <div class="meta">
+          <div class="label">TOTAL</div>
+          <div class="num">6 张</div>
+        </div>
+      </div>
+
+      <div class="batch-list">
+        <article class="batch-card active">
+          <div class="batch-top">
+            <div class="batch-letter">A</div>
+            <div class="batch-count">×3</div>
+            <div class="batch-status live">GENERATING</div>
+          </div>
+          <p class="batch-prompt">雨夜，旧书店屋檐下，短发少女抱着纸袋，暖色窗光，胶片颗粒，低饱和</p>
+          <div class="chips">
+            <span class="chip ink">雨宫 / ink-wash</span>
+            <span class="chip">凛 · 冬装</span>
+            <span class="chip dim">V5C</span>
+          </div>
+        </article>
+
+        <article class="batch-card">
+          <div class="batch-top">
+            <div class="batch-letter">B</div>
+            <div class="batch-count">×2</div>
+            <div class="batch-status">QUEUED</div>
+          </div>
+          <p class="batch-prompt">清晨的电车，靠窗座位，逆光，灰尘在光里浮动，安静，留白</p>
+          <div class="chips">
+            <span class="chip">无画师串</span>
+            <span class="chip dim">角色 02</span>
+          </div>
+        </article>
+
+        <article class="batch-card">
+          <div class="batch-top">
+            <div class="batch-letter">C</div>
+            <div class="batch-count">×1</div>
+            <div class="batch-status">QUEUED</div>
+          </div>
+          <p class="batch-prompt">雪地里的红色邮筒，远景，薄雾，极简构图，纸张质感</p>
+          <div class="chips">
+            <span class="chip ink">kuro / graphite</span>
+            <span class="chip dim">场景</span>
+          </div>
+        </article>
+
+        <div class="add-group">+ 添加一组 / ADD GROUP</div>
+        <div class="batch-note">启动后自动推进。400 停批；429 暂停；unknown 不自动重发。</div>
+      </div>
+
+      <div class="batch-foot">
+        <div class="sum"><b>3</b> 组 &nbsp;·&nbsp; <b>6</b> 张 &nbsp;·&nbsp; <b>6</b> 次请求</div>
+        <div class="label">LIMIT 30</div>
+      </div>
+    </aside>
+
+    <!-- stage -->
+    <section class="pane center">
+      <div class="stage-head">
+        <div class="left">
+          <span class="idx">CURRENT / A-03</span>
+          <span class="now">第 3 张 · 共 3 张</span>
+        </div>
+        <div class="right">
+          <span class="timer">00:07</span>
+          <span class="label">STEP 18 / 23</span>
+        </div>
+      </div>
+
+      <div class="stage-body">
+        <div class="plate-wrap">
+          <div class="plate">
+            <img src="sample.svg" alt="sample generation">
+          </div>
+          <div class="plate-caption">
+            <span>V5 CURATED · A-03 · PREVIEW</span>
+            <span class="seed">SEED 3849102756</span>
+          </div>
+          <div class="plate-sub">
+            <span>ARTIST · 雨宫 / ink-wash</span>
+            <span>CHAR · 凛 / 冬装</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="progress-wrap">
+        <div class="progress-meta">
+          <span>DENOISING</span>
+          <span>72%</span>
+        </div>
+        <div class="progress"><span></span></div>
+      </div>
+
+      <div class="queue">
+        <div class="queue-head">
+          <span class="label">QUEUE / 6</span>
+          <span class="label">1 IN FLIGHT</span>
+        </div>
+        <div class="queue-grid">
+          <div class="qitem done"><div class="n">01</div><div class="s">A-01 DONE</div></div>
+          <div class="qitem done"><div class="n">02</div><div class="s">A-02 DONE</div></div>
+          <div class="qitem live"><div class="n">03</div><div class="s">A-03 LIVE</div></div>
+          <div class="qitem wait"><div class="n">04</div><div class="s">B-01 WAIT</div></div>
+          <div class="qitem wait"><div class="n">05</div><div class="s">B-02 WAIT</div></div>
+          <div class="qitem wait"><div class="n">06</div><div class="s">C-01 WAIT</div></div>
+        </div>
+      </div>
+
+      <div class="stage-actions">
+        <button class="btn">暂停 / PAUSE</button>
+        <button class="btn ghost">停止 / STOP</button>
+        <div class="spacer"></div>
+        <span class="kbd">CTRL + ENTER</span>
+        <button class="btn ghost">手动推进</button>
+      </div>
+    </section>
+
+    <!-- shared params -->
+    <aside class="pane right">
+      <div class="pane-head">
+        <div>
+          <div class="label">SHARED / ALL GROUPS</div>
+          <h2>共用参数</h2>
+        </div>
+        <div class="meta"><div class="label">KEY</div><div class="num">OK</div></div>
+      </div>
+
+      <div class="params-scroll">
+        <div class="param-block">
+          <div class="param-row"><span class="k">模型</span><span class="v serif">V5 Curated</span></div>
+          <div class="param-row"><span class="k">尺寸</span><span class="v mono">832 × 1216</span></div>
+          <div class="param-row"><span class="k">步数</span><span class="v mono">23</span></div>
+          <div class="param-row"><span class="k">引导</span><span class="v mono">7.0</span></div>
+          <div class="param-row"><span class="k">采样器</span><span class="v mono">Euler Ancestral</span></div>
+          <div class="param-row"><span class="k">质量 / UC</span><span class="v mono">Standard / Heavy</span></div>
+          <div class="param-row"><span class="k">Seed</span><span class="v mono">每张随机</span></div>
+        </div>
+
+        <div class="section-mini">
+          <div class="top">
+            <span class="label">画师串库 / ARTIST</span>
+            <a href="library.html">打开库 →</a>
+          </div>
+          <div class="stack">
+            <div class="line-item"><span>雨宫 / ink-wash</span><span class="tag">USED 12</span></div>
+            <div class="line-item"><span>kuro / graphite</span><span class="tag">USED 07</span></div>
+          </div>
+        </div>
+
+        <div class="section-mini">
+          <div class="top">
+            <span class="label">角色 / CHARACTER</span>
+            <a href="library.html">角色库 →</a>
+          </div>
+          <div class="stack">
+            <div class="line-item"><span>凛 · 冬装 · 3 标签</span><span class="tag">SLOT 01</span></div>
+            <div class="line-item"><span>自由场景（无角色）</span><span class="tag">SLOT 02</span></div>
+          </div>
+        </div>
+
+        <div class="section-mini">
+          <div class="top"><span class="label">推进 / INTERVAL</span><span class="label">1 在途</span></div>
+          <div class="interval">
+            <span class="on">固定 2s</span>
+            <span>随机 1–5s</span>
+          </div>
+          <div class="param-note">每张落库后等待，再发下一张。429 会暂停，必须手动继续。</div>
+        </div>
+
+        <div class="section-mini">
+          <div class="top"><span class="label">额度 / ANLAS</span><span class="label">NO ESTIMATE</span></div>
+          <div class="param-row"><span class="k">本批</span><span class="v mono">6 张 / 6 请求</span></div>
+          <div class="param-row"><span class="k">Opus 免费</span><span class="v mono">仅单张 · ≤28 步</span></div>
+          <div class="param-note">费用以官方为准；暂不显示数字预估。</div>
+        </div>
+      </div>
+
+      <div class="params-foot">
+        <div class="run-status">
+          <span class="dot"></span>
+          <span class="txt">AUTO RUNNING</span>
+          <span class="num">03 / 06 · 2S</span>
+        </div>
+        <div class="note">首次启动需确认自动队列风险。30 张上限；费用以官方为准。</div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="statusbar">
+    <span>LOCAL / INDEXEDDB</span>
+    <span>KEY <b>CONNECTED</b></span>
+    <span>AUTO QUEUE <b>1 IN FLIGHT</b></span>
+    <span class="right">
+      <span>NO CLOUD SYNC</span>
+      <span>v0.1 PREVIEW</span>
+    </span>
+  </footer>
+</div>
+</body>
+</html>

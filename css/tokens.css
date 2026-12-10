@@ -1,0 +1,83 @@
+/*
+ * 绘境实验室 · 设计令牌
+ * 来源：用户参考稿（轻玻璃舞台）+ DESIGN.md 的对比度修正。
+ */
+:root {
+  color-scheme: light;
+
+  /* 底色与光 */
+  --bg: #fafcff;
+  --glow-blue: rgba(211, 226, 255, 0.85);
+  --glow-mint: rgba(214, 245, 234, 0.8);
+  --glow-pink: rgba(253, 227, 241, 0.65);
+
+  /* 文字 */
+  --ink: #26324d;
+  --ink-2: #4e5a78;
+  --ink-3: #6b7690;
+
+  /* 线 */
+  --line: rgba(38, 50, 77, 0.1);
+  --line-strong: rgba(38, 50, 77, 0.18);
+
+  /* 容器 */
+  --glass: rgba(255, 255, 255, 0.62);
+  --glass-2: rgba(255, 255, 255, 0.78);
+  --glass-3: rgba(255, 255, 255, 0.9);
+  --surface: #ffffff;
+  --surface-2: rgba(255, 255, 255, 0.72);
+
+  /* 强调 */
+  --blue: #5b86ff;
+  --blue-ink: #3f63d9;
+  --blue-tint: rgba(91, 134, 255, 0.12);
+  --grad: linear-gradient(135deg, #4468e0 0%, #2578ad 100%);
+  --grad-soft: linear-gradient(135deg, #6f94ff 0%, #5fc3e6 100%);
+
+  /* 状态 */
+  --mint: #53d1a5;
+  --mint-ink: #147a58;
+  --mint-tint: rgba(83, 209, 165, 0.16);
+  --amber: #d99a2b;
+  --amber-ink: #8a5a00;
+  --amber-tint: rgba(217, 154, 43, 0.16);
+  --red: #d5544e;
+  --red-ink: #a8322c;
+  --red-tint: rgba(213, 84, 78, 0.14);
+
+  /* 形 */
+  --radius-xl: 28px;
+  --radius-lg: 26px;
+  --radius-md: 18px;
+  --radius-sm: 14px;
+  --pill: 999px;
+
+  /* 深度 */
+  --shadow-panel: 0 24px 50px -28px rgba(80, 110, 190, 0.35), inset 0 1px 0 #fff;
+  --shadow-card: 0 14px 30px -22px rgba(80, 110, 190, 0.5);
+  --shadow-pop: 0 30px 60px -30px rgba(80, 110, 190, 0.55);
+  --shadow-float: 0 10px 22px -14px rgba(80, 120, 220, 0.45);
+
+  /* 字体 */
+  --font: "SF Pro Display", -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC",
+    "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Consolas, "Liberation Mono", monospace;
+
+  /* 字号 */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13.5px;
+  --fs-lg: 15px;
+  --fs-xl: 17px;
+  --fs-2xl: 22px;
+
+  /* 节奏 */
+  --gap: 16px;
+  --gap-sm: 10px;
+  --gap-xs: 6px;
+  --topbar-h: 66px;
+
+  /* 动效 */
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur: 200ms;
+}

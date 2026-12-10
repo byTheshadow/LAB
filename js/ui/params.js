@@ -1,0 +1,1188 @@
+﻿/**
+ * 工作台右栏：本组编辑 + 共用参数。
+ *
+ * 视觉上是参考稿的“提示词与参数”栏，产品上保留我们的真实模型：
+ * 组（prompt / 负向 / 画师 / 角色槽）与整批共用参数（模型 / 尺寸 / 步数 / 质量 / UC / seed / 间隔）。
+ */
+
+import { h, clear, icon, ICONS, selectEl, helpTip } from './dom.js';
+import {
+  getModel,
+  listModels,
+  samplersFor,
+  qualityPresetsFor,
+  ucPresetsFor,
+  SIZE_PRESETS,
+  LIMITS,
+  hasEffort,
+  effortLevelOf,
+  MODEL_MODES,
+  MODEL_MODE_LABELS,
+  CFG_RESCALE,
+  effortModelFor,
+  EFFORT_LEVELS,
+  EFFORT_LABELS,
+  EFFORT_TOOLTIP,
+} from '../config/models.js';
+import { validateShared, sharedWarnings } from '../api/payload.js';
+import { billingHint } from '../config/billing.js';
+import { artistPool, samplesPerRequest, countImages } from '../queue/plan.js';
+import { createArtistAnalysis } from './artist-analysis.js';
+import { createPromptHighlight } from './prompt-highlight.js';
+import { HELP, ucHelpFor, qualityHelpFor } from '../config/help.js';
+
+const QUALITY_LABELS = { standard: 'Standard', light: 'Light', none: 'None' };
+const UC_LABELS = { heavy: 'Heavy', light: 'Light', furryFocus: 'Furry Focus', humanFocus: 'Human Focus', none: 'None' };
+const ARTIST_MODE_LABELS = {
+  none: '不加（直接写正向）',
+  manual: '手动输入',
+  library: '从库选择',
+  random: '随机抽签',
+};
+const GRID = [0.1, 0.3, 0.5, 0.7, 0.9];
+const GRID_LETTERS = ['A', 'B', 'C', 'D', 'E'];
+
+/** 字段标题 + ⓘ：鼠标悬停、键盘 focus、触摸点按都能看解释。 */
+function fieldLabel(name, helpText) {
+  return h('div', { class: 'field-label' }, name, helpTip(helpText, { label: name }));
+}
+
+function gridOptions() {
+  const options = [{ value: '', label: '自动位置' }];
+  for (let row = 0; row < GRID.length; row += 1) {
+    for (let col = 0; col < GRID.length; col += 1) {
+      options.push({ value: `${GRID[col]},${GRID[row]}`, label: `${GRID_LETTERS[col]}${row + 1}` });
+    }
+  }
+  return options;
+}
+
+export function createParamsView(app) {
+  const root = h('div', { class: 'panel params-panel' });
+  let excerptTimer = null;
+
+  function batch() {
+    return app.state.batch;
+  }
+
+  function selectedGroup() {
+    const b = batch();
+    if (!b) return null;
+    return b.groups.find((group) => group.id === app.state.selectedGroupId) ?? b.groups[0] ?? null;
+  }
+
+  function groupIndex(group) {
+    return batch()?.groups.findIndex((item) => item.id === group.id) ?? 0;
+  }
+
+  function touchBatch() {
+    app.actions.scheduleDraftSave();
+    clearTimeout(excerptTimer);
+    excerptTimer = setTimeout(() => app.actions.renderBatchView?.(), 250);
+  }
+
+  function totalTasks() {
+    return (batch()?.groups ?? []).reduce((sum, group) => sum + (Number(group.count) || 0), 0);
+  }
+
+  /** 整批结果图张数（请求数 × 每次张数）。 */
+  function totalImages() {
+    return countImages(batch());
+  }
+
+  /* ---------------- 本组 ---------------- */
+
+  function buildGroupEditor(group) {
+    const model = getModel(batch().shared.model);
+    const index = groupIndex(group);
+    const letter = String.fromCharCode(65 + index);
+    const maxSlots = Math.min(4, model.maxCharacters || 0);
+
+    const wrapper = h('div', { class: 'stack', style: { gap: '12px' } });
+
+    wrapper.appendChild(
+      h(
+        'div',
+        { class: 'group-headline' },
+        h('span', { class: 'group-letter' }, letter),
+        h('b', {}, `${letter} 组`),
+        h('span', {}, `第 ${index + 1} / ${batch().groups.length} 组`),
+      ),
+    );
+
+    const prompt = h(
+      'textarea',
+      {
+        rows: 5,
+        placeholder: '正向 prompt。画师串会作为前缀，质量词自动追加。',
+        oninput: (event) => {
+          group.prompt = event.target.value;
+          promptHighlight.render();
+          touchBatch();
+        },
+      },
+      group.prompt ?? '',
+    );
+    const promptHighlight = createPromptHighlight(() => group.prompt ?? '');
+    wrapper.appendChild(
+      h(
+        'div',
+        { class: 'stack', style: { gap: '4px' } },
+        h('label', { class: 'field-label' }, '正向提示词'),
+        prompt,
+        h(
+          'details',
+          { class: 'hl-details' },
+          h('summary', {}, '语法高亮（只读）'),
+          promptHighlight.el,
+        ),
+      ),
+    );
+
+    const negative = h(
+      'textarea',
+      {
+        rows: 2,
+        placeholder: '负向 prompt。UC 前缀会自动拼在前面。',
+        oninput: (event) => {
+          group.negative = event.target.value;
+          negativeHighlight.render();
+          app.actions.scheduleDraftSave();
+        },
+      },
+      group.negative ?? '',
+    );
+    const negativeHighlight = createPromptHighlight(() => group.negative ?? '');
+    wrapper.appendChild(
+      h(
+        'div',
+        { class: 'stack', style: { gap: '4px' } },
+        h('label', { class: 'field-label' }, '负向提示词'),
+        negative,
+        h(
+          'details',
+          { class: 'hl-details' },
+          h('summary', {}, '语法高亮（只读）'),
+          negativeHighlight.el,
+        ),
+      ),
+    );
+
+    // 张数
+    const countValue = h('span', {}, String(group.count ?? 1));
+    const stepBy = (delta) => {
+      const next = Math.max(1, Math.min(LIMITS.maxPerGroup, (Number(group.count) || 1) + delta));
+      group.count = next;
+      app.actions.scheduleDraftSave();
+      render();
+    };
+    wrapper.appendChild(
+      h(
+        'div',
+        { class: 'field' },
+        h('label', {}, '本组张数'),
+        h(
+          'div',
+          { class: 'range-row' },
+          h(
+            'div',
+            { class: 'stepper' },
+            h('button', { type: 'button', 'aria-label': '减少一张', onclick: () => stepBy(-1) }, '−'),
+            countValue,
+            h('button', { type: 'button', 'aria-label': '增加一张', onclick: () => stepBy(1) }, '+'),
+          ),
+          h('span', { class: 'hint' }, `1–${LIMITS.maxPerGroup} 张`),
+        ),
+      ),
+    );
+
+    // 画师串
+    const libraryArtists = app.state.library.artists ?? [];
+    const artistMode = selectEl(
+      Object.entries(ARTIST_MODE_LABELS).map(([value, label]) => ({ value, label })),
+      group.artistMode ?? 'manual',
+      {
+        onchange: (event) => {
+          group.artistMode = event.target.value;
+          if (group.artistMode !== 'library' && group.artistMode !== 'random') {
+            group.artistIds = [];
+          }
+          app.actions.scheduleDraftSave();
+          render();
+        },
+      },
+    );
+    wrapper.appendChild(
+      h('div', { class: 'field' }, fieldLabel('画师串', HELP.artistMode), artistMode),
+    );
+
+    if (group.artistMode === 'manual') {
+      const artistInput = h('input', {
+        type: 'text',
+        value: group.artistText ?? '',
+        placeholder: 'artist:xxx, style:yyy',
+        'aria-label': '画师串正文',
+        oninput: (event) => {
+          group.artistText = event.target.value;
+          analysis.render();
+          app.actions.scheduleDraftSave();
+        },
+      });
+      const analysis = createArtistAnalysis(() => group.artistText, { showEmptyHint: false });
+      wrapper.appendChild(artistInput);
+      wrapper.appendChild(analysis.el);
+    } else if (group.artistMode === 'library' || group.artistMode === 'random') {
+      const randomMode = group.artistMode === 'random';
+      if (libraryArtists.length === 0) {
+        wrapper.appendChild(
+          h(
+            'div',
+            { class: 'hint' },
+            '画师串库还是空的。',
+            h(
+              'button',
+              { class: 'btn ghost small', type: 'button', style: { marginLeft: '6px' }, onclick: () => app.actions.setView('library') },
+              '去添加',
+            ),
+          ),
+        );
+      } else {
+        const select = h(
+          'select',
+          {
+            multiple: true,
+            size: Math.min(3, libraryArtists.length),
+            'aria-label': randomMode ? '从库选择抽签池' : '从库选择画师串',
+            onchange: (event) => {
+              group.artistIds = Array.from(event.target.selectedOptions).map((option) => option.value);
+              app.actions.scheduleDraftSave();
+              app.actions.renderBatchView?.();
+              render();
+            },
+          },
+          libraryArtists.map((artist) =>
+            h(
+              'option',
+              { value: artist.id, selected: (group.artistIds ?? []).includes(artist.id) },
+              `${artist.name}${artist.text ? ` · ${artist.text.slice(0, 26)}` : ''}`,
+            ),
+          ),
+        );
+        wrapper.appendChild(
+          h(
+            'div',
+            { class: 'field' },
+            h('label', {}, randomMode ? '抽签池' : '从库选择'),
+            select,
+            h(
+              'div',
+              { class: 'hint' },
+              randomMode
+                ? '每张独立抽一次；开始前预抽并记录到任务。不勾选会回退为手动并提示。'
+                : '选多条时按张轮换。',
+            ),
+          ),
+        );
+
+        const pool = artistPool(group, libraryArtists);
+        if (pool.length === 1) {
+          wrapper.appendChild(createArtistAnalysis(() => pool[0].text).el);
+        } else if (pool.length > 1) {
+          const panels = h('div', { class: 'stack', style: { gap: '8px' } });
+          for (const artist of pool.slice(0, 3)) {
+            panels.appendChild(
+              h(
+                'div',
+                { class: 'stack', style: { gap: '4px' } },
+                h('div', { class: 'field-label' }, artist.name || '未命名画师串'),
+                createArtistAnalysis(() => artist.text).el,
+              ),
+            );
+          }
+          if (pool.length > 3) {
+            panels.appendChild(h('div', { class: 'hint' }, `还有 ${pool.length - 3} 条，去库页逐条查看。`));
+          }
+          wrapper.appendChild(panels);
+        }
+      }
+    }
+
+    // 角色槽
+    wrapper.appendChild(h('div', { class: 'field-label', style: { marginTop: '2px' } }, '角色'));
+
+    const { characters, wardrobes, fragments } = app.state.library;
+    if (characters.length === 0) {
+      wrapper.appendChild(
+        h(
+          'div',
+          { class: 'hint' },
+          '角色库为空：角色会以 characterPrompts 发送。',
+          h(
+            'button',
+            { class: 'btn ghost small', type: 'button', style: { marginLeft: '6px' }, onclick: () => app.actions.setView('library') },
+            '去添加',
+          ),
+        ),
+      );
+    }
+
+    group.characterSlots = group.characterSlots ?? [];
+    group.characterSlots.forEach((slot, slotIndex) => {
+      const characterSelect = selectEl(
+        [{ value: '', label: '— 选择角色 —' }, ...characters.map((item) => ({ value: item.id, label: item.name }))],
+        slot.characterId ?? '',
+        {
+          onchange: (event) => {
+            slot.characterId = event.target.value;
+            app.actions.scheduleDraftSave();
+            app.actions.renderBatchView?.();
+          },
+        },
+      );
+      const wardrobeSelect = selectEl(
+        [{ value: '', label: '— 不穿 —' }, ...wardrobes.map((item) => ({ value: item.id, label: item.name }))],
+        (slot.wardrobeIds ?? [])[0] ?? '',
+        {
+          onchange: (event) => {
+            slot.wardrobeIds = event.target.value ? [event.target.value] : [];
+            app.actions.scheduleDraftSave();
+          },
+        },
+      );
+      const fragmentSelect = h(
+        'select',
+        {
+          multiple: true,
+          size: Math.min(2, Math.max(2, fragments.length)),
+          'aria-label': '固定标签',
+          onchange: (event) => {
+            slot.fragmentIds = Array.from(event.target.selectedOptions).map((option) => option.value);
+            app.actions.scheduleDraftSave();
+          },
+        },
+        fragments.length === 0
+          ? h('option', { value: '', disabled: true }, '（标签库为空）')
+          : fragments.map((fragment) =>
+              h(
+                'option',
+                { value: fragment.id, selected: (slot.fragmentIds ?? []).includes(fragment.id) },
+                fragment.name,
+              ),
+            ),
+      );
+      const positionSelect = selectEl(
+        gridOptions(),
+        Number.isFinite(slot.x) && Number.isFinite(slot.y) ? `${slot.x},${slot.y}` : '',
+        {
+          onchange: (event) => {
+            if (!event.target.value) {
+              slot.x = null;
+              slot.y = null;
+            } else {
+              const [x, y] = event.target.value.split(',').map(Number);
+              slot.x = x;
+              slot.y = y;
+            }
+            app.actions.scheduleDraftSave();
+          },
+        },
+      );
+
+      wrapper.appendChild(
+        h(
+          'div',
+          { class: 'slot-card' },
+          h(
+            'div',
+            { class: 'slot-top' },
+            h('span', {}, `槽位 ${slotIndex + 1}`),
+            h('div', { class: 'spacer' }),
+            h(
+              'button',
+              {
+                class: 'icon-btn',
+                type: 'button',
+                'aria-label': `移除槽位 ${slotIndex + 1}`,
+                onclick: () => {
+                  group.characterSlots.splice(slotIndex, 1);
+                  app.actions.scheduleDraftSave();
+                  render();
+                },
+              },
+              icon(ICONS.close, { size: 13 }),
+            ),
+          ),
+          h(
+            'div',
+            { class: 'slot-fields' },
+            h('div', { class: 'wide field' }, h('label', {}, '角色'), characterSelect),
+            h('div', { class: 'field' }, h('label', {}, '衣柜'), wardrobeSelect),
+            h('div', { class: 'field' }, h('label', {}, '位置'), positionSelect),
+            h('div', { class: 'wide field' }, h('label', {}, '固定标签'), fragmentSelect),
+          ),
+        ),
+      );
+    });
+
+    wrapper.appendChild(
+      h(
+        'button',
+        {
+          class: 'add-group',
+          type: 'button',
+          disabled: group.characterSlots.length >= maxSlots,
+          onclick: () => {
+            if (group.characterSlots.length >= maxSlots) return;
+            group.characterSlots.push({
+              id: `slot_${Date.now()}_${group.characterSlots.length}`,
+              characterId: characters[0]?.id ?? '',
+              wardrobeIds: [],
+              fragmentIds: [],
+              x: null,
+              y: null,
+            });
+            app.actions.scheduleDraftSave();
+            render();
+          },
+        },
+        `+ 角色槽（${group.characterSlots.length}/${maxSlots}）`,
+      ),
+    );
+
+    return wrapper;
+  }
+
+  /* ---------------- 共用 ---------------- */
+
+  function buildSharedEditor() {
+    const shared = batch().shared;
+    const model = getModel(shared.model);
+    const wrapper = h('div', { class: 'stack', style: { gap: '12px' } });
+
+    /** 一行状态：硬错误（拦发送）优先，其次「超出官方范围」提醒（不拦）。 */
+    const statusLine = h('div', { class: 'hint' });
+    function syncWarnings() {
+      const errors = validateShared(shared, model);
+      const warnings = sharedWarnings(shared);
+      if (errors.length > 0) {
+        statusLine.className = 'error-text';
+        statusLine.textContent = errors.join('；');
+        return;
+      }
+      if (warnings.length > 0) {
+        statusLine.className = 'hint warn-text';
+        statusLine.textContent = `⚠ ${warnings.join('；')}`;
+        return;
+      }
+      statusLine.className = 'hint';
+      statusLine.textContent = `参数看起来没问题 · ${model.label}`;
+    }
+
+    const modelSelect = selectEl(
+      listModels().map((item) => ({
+        value: item.id,
+        label: item.available ? item.label : `${item.label}（未接入）`,
+        disabled: !item.available,
+      })),
+      // Medium 是 V5 Full 的派生档：下拉只显示基准模型，档位交给下面的 Effort 控件。
+      effortModelFor(shared.model, 'high') ?? shared.model,
+      { onchange: (event) => app.actions.changeModel(event.target.value) },
+    );
+    wrapper.appendChild(h('div', { class: 'field' }, fieldLabel('模型', HELP.model), modelSelect));
+
+    // V5 Effort：不是请求字段，是换模型 ID（High = 23 步，Medium = 官方锁死 14 步）。
+    if (hasEffort(shared.model)) {
+      const level = effortLevelOf(shared.model);
+      const effortSeg = h(
+        'div',
+        { class: 'seg', role: 'group', 'aria-label': 'Effort' },
+        ...EFFORT_LEVELS.map((value) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: level === value ? 'is-on' : '',
+              'aria-pressed': level === value ? 'true' : 'false',
+              onclick: () => app.actions.changeEffort(value),
+            },
+            EFFORT_LABELS[value],
+          ),
+        ),
+      );
+      wrapper.appendChild(
+        h(
+          'div',
+          { class: 'field' },
+          fieldLabel('Effort', HELP.effort),
+          h(
+            'div',
+            { class: 'range-row' },
+            effortSeg,
+            h(
+              'span',
+              { class: 'muted small' },
+              level === 'medium' ? '官方固定 14 步' : '步数由下面填（默认 23）',
+            ),
+          ),
+          h(
+            'div',
+            { class: 'hint' },
+            level === 'medium'
+              ? 'Medium 是官方的独立模型 ID，步数被官方锁死为 14；想自己调步数就用 High。'
+              : 'High 不锁步数：下面「步数」填多少就发多少（默认 23）。',
+          ),
+        ),
+      );
+    }
+
+    // Anime / Furry 模式：官方只改正向文本（Furry 加 `fur dataset, `），不是请求字段。
+    if (model.hasFurryMode) {
+      const mode = shared.modelMode === 'furry' ? 'furry' : 'anime';
+      const modeSeg = h(
+        'div',
+        { class: 'seg', role: 'group', 'aria-label': 'Anime / Furry 模式' },
+        ...MODEL_MODES.map((value) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: mode === value ? 'is-on' : '',
+              'aria-pressed': mode === value ? 'true' : 'false',
+              onclick: () => {
+                if (mode === value) return;
+                shared.modelMode = value;
+                app.actions.scheduleDraftSave();
+                render();
+              },
+            },
+            MODEL_MODE_LABELS[value],
+          ),
+        ),
+      );
+      wrapper.appendChild(
+        h(
+          'div',
+          { class: 'field' },
+          fieldLabel('模式', HELP.modelMode),
+          modeSeg,
+          h(
+            'div',
+            { class: 'hint' },
+            mode === 'furry'
+              ? '正向最前面会加 `fur dataset, `（已有该前缀时不重复）。'
+              : '不加数据集标签。',
+          ),
+        ),
+      );
+    }
+
+    // 一次请求要几张（1–4）：官方 n_samples。费用只给资格提示，不写数字。
+    const samples = samplesPerRequest(shared);
+    const samplesSeg = h(
+      'div',
+      { class: 'seg', role: 'group', 'aria-label': '每次请求张数' },
+      ...[1, 2, 3, 4].map((value) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: samples === value ? 'is-on' : '',
+            'aria-pressed': samples === value ? 'true' : 'false',
+            onclick: () => {
+              if (samples === value) return;
+              shared.samplesPerRequest = value;
+              app.actions.scheduleDraftSave();
+              render();
+            },
+          },
+          String(value),
+        ),
+      ),
+    );
+    wrapper.appendChild(
+      h(
+        'div',
+        { class: 'field' },
+        fieldLabel('每次请求张数', HELP.samples),
+        samplesSeg,
+        h(
+          'div',
+          { class: 'hint' },
+          samples === 1
+            ? '一个请求 1 张（最省额度）。'
+            : `一个请求 ${samples} 张：同一请求里跑完 ${samples} 张才发下一个；会更占额度，Opus 免费额度用完 / 非 Opus 时消耗 Anlas（不显示金额）。`,
+        ),
+      ),
+    );
+
+    const sizeValue = `${shared.width}x${shared.height}`;
+    const sizeOptions = SIZE_PRESETS.map((preset) => ({ value: `${preset.width}x${preset.height}`, label: preset.label }));
+    const sizeSelect = selectEl(
+      [...sizeOptions, { value: 'custom', label: '自定义（64 的倍数）' }],
+      sizeOptions.some((option) => option.value === sizeValue) ? sizeValue : 'custom',
+      {
+        onchange: (event) => {
+          if (event.target.value === 'custom') return;
+          const [width, height] = event.target.value.split('x').map(Number);
+          Object.assign(shared, { width, height });
+          app.actions.scheduleDraftSave();
+          render();
+        },
+      },
+    );
+    wrapper.appendChild(h('div', { class: 'field' }, fieldLabel('尺寸', HELP.size), sizeSelect));
+
+    const widthInput = h('input', {
+      type: 'number',
+      min: 64,
+      step: 64,
+      value: shared.width,
+      'aria-label': '宽度',
+      oninput: (event) => {
+        shared.width = Number(event.target.value);
+        syncWarnings();
+        app.actions.scheduleDraftSave();
+      },
+    });
+    const heightInput = h('input', {
+      type: 'number',
+      min: 64,
+      step: 64,
+      value: shared.height,
+      'aria-label': '高度',
+      oninput: (event) => {
+        shared.height = Number(event.target.value);
+        syncWarnings();
+        app.actions.scheduleDraftSave();
+      },
+    });
+    wrapper.appendChild(
+      h('div', { class: 'row-2' }, h('div', { class: 'field' }, h('label', {}, '宽'), widthInput), h('div', { class: 'field' }, h('label', {}, '高'), heightInput)),
+    );
+
+    // 步数：滑杆给的是官方范围（1–50），但**数字框不设上限**——参数由你填，
+    // 超出官方范围时下面只给提醒，不拦。
+    const stepsOutput = h('output', {}, String(shared.steps));
+    const stepsNumber = h('input', {
+      type: 'number',
+      min: 1,
+      step: 1,
+      value: shared.steps,
+      disabled: Boolean(model.fixed?.steps),
+      'aria-label': '步数（可直接输入）',
+      style: { width: '68px' },
+      oninput: (event) => {
+        const value = Number(event.target.value);
+        if (!Number.isFinite(value)) return;
+        shared.steps = value;
+        stepsOutput.textContent = String(value);
+        if (value <= 50) {
+          stepsInput.value = String(value);
+          setRangeFill(stepsInput);
+        }
+        syncWarnings();
+        app.actions.scheduleDraftSave();
+      },
+    });
+    const stepsInput = h('input', {
+      type: 'range',
+      min: 1,
+      max: 50,
+      step: 1,
+      value: Math.min(50, Math.max(1, Number(shared.steps) || 1)),
+      disabled: Boolean(model.fixed?.steps),
+      'aria-label': '步数滑杆（官方范围 1–50）',
+      oninput: (event) => {
+        shared.steps = Number(event.target.value);
+        stepsNumber.value = event.target.value;
+        stepsOutput.textContent = event.target.value;
+        setRangeFill(event.target);
+        syncWarnings();
+        app.actions.scheduleDraftSave();
+      },
+    });
+    setRangeFill(stepsInput);
+    wrapper.appendChild(
+      h(
+        'div',
+        { class: 'field' },
+        fieldLabel(
+          model.fixed?.steps ? `步数（该档固定 ${model.fixed.steps}）` : '步数',
+          HELP.steps,
+        ),
+        h('div', { class: 'range-row' }, stepsInput, stepsNumber, stepsOutput),
+        model.fixed?.steps
+          ? h(
+              'div',
+              { class: 'hint' },
+              `这一档由官方锁死 ${model.fixed.steps} 步，滑杆不可动；切回 High 会恢复你之前填的步数。`,
+            )
+          : null,
+      ),
+    );
+
+    // 引导：同上，数字框不设上限（官方 scaleMax 是 10，只提醒）。
+    const scaleOutput = h('output', {}, String(shared.scale));
+    const scaleNumber = h('input', {
+      type: 'number',
+      min: 1,
+      step: 0.1,
+      value: shared.scale,
+      'aria-label': '引导系数（可直接输入）',
+      style: { width: '68px' },
+      oninput: (event) => {
+        const value = Number(event.target.value);
+        if (!Number.isFinite(value)) return;
+        shared.scale = value;
+        scaleOutput.textContent = String(value);
+        if (value <= 10 && value >= 1) {
+          scaleInput.value = String(value);
+          setRangeFill(scaleInput);
+        }
+        syncWarnings();
+        app.actions.scheduleDraftSave();
+      },
+    });
+    const scaleInput = h('input', {
+      type: 'range',
+      min: 1,
+      max: 10,
+      step: 0.1,
+      value: Math.min(10, Math.max(1, Number(shared.scale) || 1)),
+      'aria-label': '引导系数滑杆（官方范围 1–10）',
+      oninput: (event) => {
+        shared.scale = Number(event.target.value);
+        scaleNumber.value = event.target.value;
+        scaleOutput.textContent = event.target.value;
+        setRangeFill(event.target);
+        syncWarnings();
+        app.actions.scheduleDraftSave();
+      },
+    });
+    setRangeFill(scaleInput);
+    wrapper.appendChild(
+      h(
+        'div',
+        { class: 'field' },
+        fieldLabel('引导 / scale', HELP.scale),
+        h('div', { class: 'range-row' }, scaleInput, scaleNumber, scaleOutput),
+      ),
+    );
+
+    // Prompt Guidance Rescale（cfg_rescale）：官方 0–1 / step .02 / 默认 0；
+    // 不支持的模型（V5 Medium）禁用并在请求里省略该字段。
+    const cfgRescale = Number(shared.cfgRescale ?? 0);
+    const cfgOutput = h('output', {}, String(cfgRescale));
+    const cfgRange = h('input', {
+      type: 'range',
+      min: CFG_RESCALE.min,
+      max: CFG_RESCALE.max,
+      step: CFG_RESCALE.step,
+      value: cfgRescale,
+      disabled: !model.cfgRescale || Boolean(model.fixed?.steps && !model.cfgRescale),
+      'aria-label': 'Prompt Guidance Rescale 滑杆',
+      oninput: (event) => {
+        shared.cfgRescale = Number(event.target.value);
+        cfgNumber.value = event.target.value;
+        cfgOutput.textContent = event.target.value;
+        setRangeFill(event.target);
+        app.actions.scheduleDraftSave();
+      },
+    });
+    setRangeFill(cfgRange);
+    const cfgNumber = h('input', {
+      type: 'number',
+      min: CFG_RESCALE.min,
+      max: CFG_RESCALE.max,
+      step: CFG_RESCALE.step,
+      value: cfgRescale,
+      disabled: !model.cfgRescale,
+      'aria-label': 'Prompt Guidance Rescale（可直接输入）',
+      style: { width: '64px' },
+      oninput: (event) => {
+        const value = Number(event.target.value);
+        if (!Number.isFinite(value)) return;
+        shared.cfgRescale = value;
+        cfgOutput.textContent = String(value);
+        if (value >= CFG_RESCALE.min && value <= CFG_RESCALE.max) {
+          cfgRange.value = String(value);
+          setRangeFill(cfgRange);
+        }
+        app.actions.scheduleDraftSave();
+      },
+    });
+    wrapper.appendChild(
+      h(
+        'div',
+        { class: 'field' },
+        fieldLabel(model.cfgRescale ? 'Prompt Guidance Rescale' : 'Prompt Guidance Rescale（该档不支持）', HELP.cfgRescale),
+        h('div', { class: 'range-row' }, cfgRange, cfgNumber, cfgOutput),
+        model.cfgRescale
+          ? null
+          : h('div', { class: 'hint' }, 'V5 Medium 档不支持这项：请求里不会发送 cfg_rescale。'),
+      ),
+    );
+
+    const sampler = selectEl(
+      samplersFor(shared.model).map((id) => ({ value: id, label: id })),
+      shared.sampler,
+      {
+        disabled: Boolean(model.fixed?.sampler),
+        onchange: (event) => { shared.sampler = event.target.value; app.actions.scheduleDraftSave(); },
+      },
+    );
+    wrapper.appendChild(
+      h(
+        'div',
+        { class: 'field' },
+        model.fixed?.sampler
+          ? fieldLabel('采样器（该档锁死）', HELP.sampler)
+          : fieldLabel('采样器', HELP.sampler),
+        sampler,
+      ),
+    );
+
+    const quality = selectEl(
+      qualityPresetsFor(shared.model).map((id) => ({ value: id, label: QUALITY_LABELS[id] ?? id })),
+      shared.qualityPresetId,
+      {
+        onchange: (event) => {
+          shared.qualityPresetId = event.target.value;
+          app.actions.scheduleDraftSave();
+          render(); // 让下面的「这一档拼了什么」跟着变
+        },
+      },
+    );
+    const uc = selectEl(
+      ucPresetsFor(shared.model).map((id) => ({ value: id, label: UC_LABELS[id] ?? id })),
+      shared.ucPresetId,
+      {
+        disabled: Boolean(model.fixed?.ucPresetId),
+        onchange: (event) => {
+          shared.ucPresetId = event.target.value;
+          app.actions.scheduleDraftSave();
+          render();
+        },
+      },
+    );
+    wrapper.appendChild(
+      h(
+        'div',
+        { class: 'row-2' },
+        h(
+          'div',
+          { class: 'field' },
+          fieldLabel('质量档', HELP.quality),
+          quality,
+          h('div', { class: 'hint' }, qualityHelpFor(model.family, shared.qualityPresetId)),
+        ),
+        h(
+          'div',
+          { class: 'field' },
+          model.fixed?.ucPresetId
+            ? fieldLabel('UC 档（该档锁死）', HELP.uc)
+            : fieldLabel('UC 档', HELP.uc),
+          uc,
+          h('div', { class: 'hint' }, ucHelpFor(shared.ucPresetId)),
+        ),
+      ),
+    );
+
+    // seed
+    const seedSeg = h(
+      'div',
+      { class: 'seg' },
+      ...[
+        ['random', '每张随机'],
+        ['fixed', '固定 seed'],
+      ].map(([value, label]) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: shared.seedMode === value ? 'is-on' : '',
+            onclick: () => {
+              shared.seedMode = value;
+              app.actions.scheduleDraftSave();
+              render();
+            },
+          },
+          label,
+        ),
+      ),
+    );
+    wrapper.appendChild(h('div', { class: 'field' }, fieldLabel('Seed', HELP.seed), seedSeg));
+
+    const seedInput = h('input', {
+      type: 'number',
+      min: 0,
+      max: LIMITS.maxSeed,
+      value: shared.seed ?? 0,
+      disabled: shared.seedMode !== 'fixed',
+      'aria-label': 'seed 值',
+      oninput: (event) => {
+        shared.seed = Number(event.target.value);
+        app.actions.scheduleDraftSave();
+      },
+    });
+    wrapper.appendChild(
+      h(
+        'div',
+        { class: 'range-row' },
+        seedInput,
+        h(
+          'button',
+          {
+            class: 'btn ghost',
+            type: 'button',
+            'aria-label': '随机一个 seed',
+            title: '随机一个 seed',
+            disabled: shared.seedMode !== 'fixed',
+            onclick: () => {
+              shared.seed = Math.floor(Math.random() * 4294967296);
+              app.actions.scheduleDraftSave();
+              render();
+            },
+          },
+          icon(ICONS.sparkle, { size: 14 }),
+        ),
+      ),
+    );
+
+    // interval
+    const intervalSeg = h(
+      'div',
+      { class: 'seg' },
+      ...[
+        ['fixed', '固定'],
+        ['random', '随机 1–5s'],
+      ].map(([value, label]) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: shared.intervalMode === value ? 'is-on' : '',
+            onclick: () => {
+              shared.intervalMode = value;
+              app.actions.scheduleDraftSave();
+              render();
+            },
+          },
+          label,
+        ),
+      ),
+    );
+    const intervalInput = h('input', {
+      type: 'number',
+      min: 1,
+      max: 5,
+      value: shared.intervalSec ?? 2,
+      disabled: shared.intervalMode === 'random',
+      'aria-label': '间隔秒数',
+      oninput: (event) => {
+        shared.intervalSec = Number(event.target.value);
+        app.actions.scheduleDraftSave();
+      },
+    });
+    wrapper.appendChild(
+      h(
+        'div',
+        { class: 'field' },
+        fieldLabel('推进间隔', HELP.interval),
+        h('div', { class: 'range-row' }, intervalSeg, h('div', { style: { width: '64px' } }, intervalInput)),
+      ),
+    );
+
+    const transparent = h(
+      'div',
+      {
+        class: `switch ${shared.transparent && model.transparency ? 'is-on' : ''}`,
+        role: 'switch',
+        tabindex: model.transparency ? '0' : '-1',
+        'aria-checked': shared.transparent && model.transparency ? 'true' : 'false',
+        'aria-disabled': model.transparency ? 'false' : 'true',
+        onclick: () => {
+          if (!model.transparency) return;
+          shared.transparent = !shared.transparent;
+          app.actions.scheduleDraftSave();
+          render();
+        },
+        onkeydown: (event) => {
+          if (!model.transparency) return;
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            shared.transparent = !shared.transparent;
+            app.actions.scheduleDraftSave();
+            render();
+          }
+        },
+        style: model.transparency ? undefined : { opacity: 0.45, cursor: 'not-allowed' },
+      },
+      h('i'),
+      `透明背景${model.transparency ? '（V5）' : '（该模型不支持）'}`,
+    );
+    wrapper.appendChild(
+      h('div', { class: 'range-row' }, transparent, helpTip(HELP.transparent, { label: '透明背景' })),
+    );
+
+    const autoSeg = h(
+      'div',
+      { class: 'seg' },
+      ...[
+        ['auto', '自动推进'],
+        ['manual', '手动推进'],
+      ].map(([value, label]) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: (shared.auto === false ? 'manual' : 'auto') === value ? 'is-on' : '',
+            onclick: () => {
+              shared.auto = value === 'auto';
+              app.actions.scheduleDraftSave();
+              render();
+            },
+          },
+          label,
+        ),
+      ),
+    );
+    wrapper.appendChild(h('div', { class: 'field' }, h('label', {}, '推进模式'), autoSeg));
+
+    // 硬错误优先；没有硬错误时显示「超出官方范围」的提醒（不拦发送）。
+    syncWarnings();
+    wrapper.appendChild(statusLine);
+
+    return wrapper;
+  }
+
+  function setRangeFill(input) {
+    const min = Number(input.min);
+    const max = Number(input.max);
+    const value = Number(input.value);
+    const percent = max > min ? ((value - min) / (max - min)) * 100 : 0;
+    input.style.setProperty('--v', `${percent}%`);
+  }
+
+  /* ---------------- 外壳 ---------------- */
+
+  function buildFoot() {
+    const tasks = app.state.engineState?.tasks ?? app.state.tasks ?? [];
+    const queued = tasks.some((task) => task.status === 'queued');
+    const running = Boolean(app.state.engineRunning);
+    const finished = tasks.length > 0 && !queued && !running;
+    const currentBatch = batch();
+    const shared = currentBatch?.shared;
+    const model = shared ? getModel(shared.model) : null;
+    const requests = totalTasks();
+    const samples = samplesPerRequest(shared);
+    const total = totalImages();
+    const errors = shared && model ? validateShared(shared, model) : [];
+    const over = total > LIMITS.maxImages;
+
+    let label = '开始';
+    if (running) label = '运行中…';
+    else if (queued) label = currentBatch?.status === 'draft' ? '开始' : '继续';
+    else if (finished) label = '再跑一批';
+
+    const disabled = running || total === 0 || over || errors.length > 0;
+
+    const countText = samples > 1 ? `${requests} 个请求 × ${samples} 张 = ${total} 张` : `${total} 张`;
+
+    const hint = over
+      ? `总张数 ${total} 超过上限 ${LIMITS.maxImages}（每次请求 ${samples} 张也计入）`
+      : errors.length > 0
+        ? errors[0]
+        : finished
+          ? `${currentBatch?.groups.length ?? 0} 组 · ${countText} · 再跑会新建批次，历史结果保留`
+          : `${currentBatch?.groups.length ?? 0} 组 · ${countText} · 同一时间 1 个在途`;
+
+    // 费用资格：只给资格文字，不显示金额、不做 Anlas 估算。
+    const billing = billingHint({
+      connection: app.state.connection,
+      steps: shared?.steps,
+      samples,
+    });
+
+    return h(
+      'div',
+      { class: 'params-foot' },
+      h(
+        'div',
+        { class: `billing-hint is-${billing.level}` },
+        h('span', {}, billing.text),
+        helpTip(HELP.billing, { label: '费用资格' }),
+      ),
+      h(
+        'button',
+        {
+          class: 'btn pri wide',
+          type: 'button',
+          disabled,
+          onclick: () => app.actions.startOrResume(),
+        },
+        icon(ICONS.play, { size: 15 }),
+        label,
+      ),
+      h(
+        'div',
+        { class: `hint ${over || errors.length > 0 ? 'error-text' : ''}`.trim() },
+        hint,
+      ),
+    );
+  }
+
+  function render() {
+    clear(root);
+    const b = batch();
+    if (!b) {
+      root.appendChild(h('div', { class: 'panel-body' }, h('div', { class: 'empty' }, '正在读取本地批次…')));
+      return;
+    }
+
+    const tab = app.state.rightTab === 'shared' ? 'shared' : 'group';
+    const tabs = h(
+      'div',
+      { class: 'params-tabs', role: 'tablist' },
+      h(
+        'button',
+        {
+          type: 'button',
+          role: 'tab',
+          class: tab === 'group' ? 'is-on' : '',
+          'aria-selected': tab === 'group' ? 'true' : 'false',
+          onclick: () => app.actions.setRightTab('group'),
+        },
+        '本组',
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          role: 'tab',
+          class: tab === 'shared' ? 'is-on' : '',
+          'aria-selected': tab === 'shared' ? 'true' : 'false',
+          onclick: () => app.actions.setRightTab('shared'),
+        },
+        '共用',
+      ),
+    );
+
+    root.appendChild(h('div', { class: 'panel-head' }, tabs));
+
+    const body = h('div', { class: 'params-body' });
+    const fieldset = h('fieldset', { disabled: Boolean(app.state.engineRunning) });
+
+    if (tab === 'shared') {
+      fieldset.appendChild(buildSharedEditor());
+    } else {
+      const group = selectedGroup();
+      fieldset.appendChild(group ? buildGroupEditor(group) : h('div', { class: 'empty' }, '还没有组。'));
+    }
+    body.appendChild(fieldset);
+    root.appendChild(body);
+    root.appendChild(buildFoot());
+  }
+
+  return { el: root, render };
+}

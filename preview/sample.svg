@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 832 1216" width="832" height="1216">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f3f0e8"/>
+      <stop offset="0.55" stop-color="#e4dfd3"/>
+      <stop offset="1" stop-color="#cfc8b8"/>
+    </linearGradient>
+    <radialGradient id="moon" cx="0.42" cy="0.38" r="0.62">
+      <stop offset="0" stop-color="#2c2c2c"/>
+      <stop offset="0.7" stop-color="#161616"/>
+      <stop offset="1" stop-color="#0b0b0b"/>
+    </radialGradient>
+    <linearGradient id="ridge1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3c3a36"/>
+      <stop offset="1" stop-color="#1b1a18"/>
+    </linearGradient>
+    <linearGradient id="ridge2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6b675e"/>
+      <stop offset="1" stop-color="#3a3833"/>
+    </linearGradient>
+    <pattern id="dots" width="7" height="7" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.15" fill="#0e0e0e" opacity="0.55"/>
+    </pattern>
+    <filter id="grain">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer>
+        <feFuncA type="linear" slope="0.08"/>
+      </feComponentTransfer>
+    </filter>
+    <filter id="soft">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+
+  <rect width="832" height="1216" fill="url(#sky)"/>
+
+  <!-- distant haze -->
+  <ellipse cx="430" cy="700" rx="520" ry="120" fill="#f7f5ee" opacity="0.55" filter="url(#soft)"/>
+
+  <!-- moon -->
+  <circle cx="568" cy="330" r="168" fill="url(#moon)"/>
+  <circle cx="568" cy="330" r="168" fill="url(#dots)" opacity="0.35"/>
+
+  <!-- mountain layers -->
+  <path d="M0 795 L120 690 L214 760 L332 620 L452 772 L560 700 L700 820 L832 742 L832 1216 L0 1216 Z" fill="url(#ridge2)" opacity="0.55"/>
+  <path d="M0 905 L150 790 L270 880 L402 742 L540 888 L660 805 L832 930 L832 1216 L0 1216 Z" fill="url(#ridge1)"/>
+
+  <!-- foreground ridge -->
+  <path d="M0 1060 L170 965 L320 1045 L470 955 L620 1055 L832 985 L832 1216 L0 1216 Z" fill="#0f0f0e"/>
+
+  <!-- thin accent -->
+  <rect x="116" y="1032" width="2" height="96" fill="#b3261e" opacity="0.85"/>
+
+  <!-- film grain -->
+  <rect width="832" height="1216" filter="url(#grain)" opacity="0.8"/>
+
+  <!-- plate marks -->
+  <g fill="#f3f0e8" font-family="monospace" font-size="13" letter-spacing="4" opacity="0.85">
+    <text x="40" y="64">SAMPLE / 001</text>
+    <text x="40" y="1178">832 × 1216</text>
+    <text x="660" y="1178">V5 CURATED</text>
+  </g>
+</svg>

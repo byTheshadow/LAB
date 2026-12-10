@@ -1,0 +1,16 @@
+# 临时产物 / 截图工作区
+_shots_mobile/
+*.log
+
+# 官方 bundle 取证材料：约 6 MB 压缩 JS，属第三方产物，按 _research/ 里的脚本现抓
+_research/chunks/
+
+# 工具缓存
+node_modules/
+.impeccable/
+.impeccable-home/
+
+# 系统杂项
+Thumbs.db
+.DS_Store
+desktop.ini

@@ -1,0 +1,1165 @@
+/**
+ * 启动与编排。
+ *
+ * 这里只做「接线」：把 engine、nai、IndexedDB、四个 UI 视图接起来；
+ * 协议在 api/，状态机在 queue/，存储细节在 data/。
+ */
+
+import {
+  getModel,
+  defaultSharedFor,
+  DEFAULT_MODEL_ID,
+  LIMITS,
+  withEffort,
+} from './config/models.js';
+import { buildRequest, PayloadError, validateShared } from './api/payload.js';
+import { normalizeBaseUrl, normalizeProxyUrl } from './api/endpoints.js';
+import { createNaiClient } from './api/nai.js';
+import { QueueEngine, BatchStatus, TaskStatus, recoverInterrupted } from './queue/engine.js';
+import { expandTasks, artistPool, cloneBatchDraft, countImages, samplesPerRequest } from './queue/plan.js';
+import { batchFromResult } from './queue/clone.js';
+import {
+  openDb,
+  newId,
+  saveBatch,
+  listBatches,
+  getBatch,
+  listTasks,
+  saveTasks,
+  saveResult,
+  listResults,
+  deleteResult as dbDeleteResult,
+  deleteBatch as dbDeleteBatch,
+  remove as dbRemove,
+} from './data/db.js';
+import {
+  loadSettings,
+  saveSettings as persistSettings,
+  getToken,
+  setToken,
+  isAutoQueueConfirmed,
+  setAutoQueueConfirmed,
+} from './data/settings.js';
+import {
+  listArtists,
+  saveArtist,
+  deleteArtist,
+  touchArtists,
+} from './data/artists.js';
+import {
+  listCharacters,
+  saveCharacter,
+  deleteCharacter,
+  listWardrobes,
+  saveWardrobe,
+  deleteWardrobe,
+  listFragments,
+  saveFragment,
+  deleteFragment,
+} from './data/characters.js';
+import { h } from './ui/dom.js';
+import { createShell, toast, openModal, confirmAutoQueue } from './ui/shell.js';
+import { createBatchView } from './ui/batch.js';
+import { createQueueView } from './ui/queue.js';
+import { createResultsView, releaseResultUrls } from './ui/results.js';
+import { createSettingsView } from './ui/settings.js';
+import { createLibraryView } from './ui/library.js';
+import { createParamsView } from './ui/params.js';
+
+const state = {
+  view: 'workbench',
+  settings: loadSettings(),
+  token: '',
+  autoConfirmed: false,
+  connection: null,
+  batch: null,
+  batches: [],
+  tasks: [],
+  engineState: null,
+  engineRunning: false,
+  results: [],
+  library: { artists: [], characters: [], wardrobes: [], fragments: [] },
+  selectedResultId: null,
+  selectedGroupId: null,
+  rightTab: 'group',
+  preview: null,
+  notice: null,
+  busy: false,
+  modelLabel: (id) => {
+    try {
+      return getModel(id).label;
+    } catch {
+      return id;
+    }
+  },
+};
+
+const app = { state, actions: {} };
+
+let shell = null;
+let batchView = null;
+let queueView = null;
+let resultsView = null;
+let paramsView = null;
+let settingsView = null;
+let libraryView = null;
+let engine = null;
+let nai = null;
+let persistTimer = null;
+let savedRunning = false;
+let previewObjectUrl = null;
+let lastPreviewAt = 0;
+let lastSendingId = null;
+
+/* ---------------- 批次构造 ---------------- */
+
+function createGroup() {
+  return {
+    id: newId('grp'),
+    prompt: '',
+    negative: '',
+    count: 1,
+    // 默认不单独加画师串：很多用户直接把画师标签写进正向提示词。
+    artistMode: 'none',
+    artistText: '',
+    artistIds: [],
+    characterSlots: [],
+  };
+}
+
+function createDraft() {
+  const shared = defaultSharedFor(DEFAULT_MODEL_ID);
+  return {
+    id: newId('batch'),
+    name: '未命名批次',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    status: BatchStatus.draft,
+    pauseReason: null,
+    shared: { ...shared, auto: true, seed: null },
+    groups: [createGroup()],
+  };
+}
+
+/**
+ * 旧数据迁移：空的「手动输入」画师串等价于「不加」，
+ * 读批次时收成 none，避免右栏一直撑着一块没内容的输入框。
+ */
+function normalizeEmptyArtistModes(batch) {
+  let changed = false;
+  for (const group of batch?.groups ?? []) {
+    if (group.artistMode === 'manual' && !String(group.artistText ?? '').trim()) {
+      group.artistMode = 'none';
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function totalTasks(batch) {
+  return batch.groups.reduce((sum, group) => sum + (Number(group.count) || 0), 0);
+}
+
+/**
+ * 随机抽签组在开始前做一次兜底：抽签池为空（没勾选 / 条目已被删）就回退成手动，
+ * 并明确提示，避免「看起来在抽签、实际什么也没加」。
+ * @returns {string[]} 被回退的组字母
+ */
+function fallbackEmptyDrawPools(batch) {
+  const fallbacks = [];
+  batch.groups.forEach((group, index) => {
+    if (group.artistMode !== 'random') return;
+    if (artistPool(group, state.library.artists).length > 0) return;
+    group.artistMode = 'manual';
+    group.artistIds = [];
+    fallbacks.push(String.fromCharCode(65 + index));
+  });
+  return fallbacks;
+}
+
+
+/* ---------------- 持久化 ---------------- */
+
+function schedulePersist() {
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    void persistNow();
+  }, 300);
+}
+
+async function persistNow() {
+  if (!state.batch) return;
+  try {
+    state.batch.updatedAt = Date.now();
+    await saveBatch(state.batch);
+    if (state.tasks.length > 0) await saveTasks(state.tasks);
+  } catch (error) {
+    console.warn('本地保存失败', error);
+  }
+}
+
+async function refreshBatchList() {
+  try {
+    state.batches = await listBatches();
+  } catch {
+    state.batches = state.batch ? [state.batch] : [];
+  }
+}
+
+/** 切换历史批次（会先停掉正在跑的队列，但不删任务）。 */
+async function switchBatch(id) {
+  if (!id || id === state.batch?.id) return;
+  if (engine.running) {
+    engine.stop();
+    await engine.waitForIdle();
+  }
+  const batch = await getBatch(id);
+  if (!batch) {
+    setNotice({ type: 'error', text: '这个批次已经不在本地了。' });
+    return;
+  }
+  let tasks = [];
+  try {
+    tasks = await listTasks(id);
+  } catch {
+    tasks = [];
+  }
+  if (recoverInterrupted(batch, tasks) || normalizeEmptyArtistModes(batch)) {
+    await saveBatch(batch).catch(() => {});
+    await saveTasks(tasks).catch(() => {});
+  }
+  state.batch = batch;
+  state.tasks = tasks;
+  state.selectedResultId = null;
+  state.selectedGroupId = batch.groups[0]?.id ?? null;
+  clearPreview();
+  engine.load(batch, tasks);
+  state.engineState = engine.getState();
+  state.engineRunning = false;
+  batchView.render();
+  paramsView.render();
+  queueView.render();
+  resultsView.render();
+  shell.render();
+}
+
+/* ---------------- 实时预览 ---------------- */
+
+function clearPreview() {
+  if (previewObjectUrl) {
+    URL.revokeObjectURL(previewObjectUrl);
+    previewObjectUrl = null;
+  }
+  lastSendingId = null;
+  if (state.preview) {
+    state.preview = null;
+    resultsView?.renderViewer();
+  }
+}
+
+function handleProgress(task, event) {
+  if (!event || event.event_type !== 'intermediate' || !event.image) return;
+  const now = performance.now();
+  if (now - lastPreviewAt < 180) return;
+  lastPreviewAt = now;
+
+  const blob = new Blob([event.image], { type: 'image/jpeg' });
+  const url = URL.createObjectURL(blob);
+  if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+  previewObjectUrl = url;
+  state.preview = {
+    url,
+    step: Number.isFinite(event.step_ix) ? event.step_ix : null,
+    total: state.batch?.shared?.steps ?? null,
+    seed: task?.seed ?? null,
+    taskId: task?.id ?? null,
+    // 一次请求多张时：这是第几张（0 起）与这一请求共几张
+    sampIx: Number.isFinite(event.samp_ix) ? event.samp_ix : null,
+    samples: Number(task?.samples) || 1,
+  };
+  resultsView?.renderViewer();
+}
+
+/* ---------------- 引擎回调 ---------------- */
+
+function handleEngineUpdate(snapshot) {
+  const runningChanged = savedRunning !== snapshot.running;
+  savedRunning = snapshot.running;
+
+  state.engineState = snapshot;
+  state.tasks = snapshot.tasks;
+  state.batch = snapshot.batch;
+  state.engineRunning = snapshot.running;
+
+  const sending = snapshot.tasks.find((task) => task.status === 'sending') ?? null;
+  if (!sending) {
+    if (state.preview) clearPreview();
+    lastSendingId = null;
+  } else if (sending.id !== lastSendingId) {
+    clearPreview();
+    lastSendingId = sending.id;
+  }
+
+  if (queueView) queueView.render();
+  if (shell) shell.render();
+  if (resultsView) resultsView.renderViewer();
+  if (runningChanged) {
+    paramsView?.render();
+    void refreshBatchList().then(() => batchView?.render());
+  }
+  schedulePersist();
+}
+
+async function persistResult(task, response, batch) {
+  const group = batch.groups.find((item) => item.id === task.groupId) ?? null;
+  // 一次请求可能回来 1–4 张：每张单独一条记录（回查 / 清洁导出 / 删除都按图走）。
+  const images =
+    Array.isArray(response.images) && response.images.length > 0
+      ? response.images
+      : [{ blob: response.blob, mime: response.mime, sampIx: 0, imageSize: response.imageSize }];
+
+  const ids = [];
+  for (const [offset, image] of images.entries()) {
+    const actualSize = image.imageSize ?? null;
+    const result = {
+      id: newId('res'),
+      batchId: batch.id,
+      groupId: task.groupId,
+      taskId: task.id,
+      blob: image.blob,
+      mime: image.mime,
+      width: actualSize?.width ?? Number(batch.shared.width),
+      height: actualSize?.height ?? Number(batch.shared.height),
+      seed: task.seed,
+      // 同一请求内第几张（0 起）。服务端如何派生子 seed 未知，只如实记 samp_ix。
+      sampIx: Number.isInteger(image.sampIx) ? image.sampIx : offset,
+      sampleCount: images.length,
+      model: batch.shared.model,
+      artistText: task.artistText ?? '',
+      artistSource: task.artistSource ?? 'none',
+      promptRaw: task.promptRaw ?? group?.prompt ?? '',
+      promptSubmitted: task.promptSubmitted ?? '',
+      negative: task.negative ?? '',
+      params: task.paramsSnapshot ?? null,
+      qualityPresetId: batch.shared.qualityPresetId,
+      ucPresetId: batch.shared.ucPresetId,
+      modelMode: batch.shared.modelMode === 'furry' ? 'furry' : 'anime',
+      correlationId: response.correlationId ?? null,
+      createdAt: Date.now(),
+      size: image.blob?.size ?? 0,
+    };
+
+    ids.push(result.id);
+    const { removed } = await saveResult(result);
+
+    const removedSet = new Set(removed);
+    state.results = [result, ...state.results.filter((item) => item.id !== result.id && !removedSet.has(item.id))];
+    if (state.selectedResultId && removedSet.has(state.selectedResultId)) {
+      state.selectedResultId = null;
+    }
+    if (!state.selectedResultId) state.selectedResultId = result.id;
+  }
+
+  task.resultIds = ids;
+  task.resultId = ids[0] ?? null;
+  task.sampleCount = images.length;
+
+  await saveTasks([task]);
+  if (Array.isArray(task.artistIds) && task.artistIds.length > 0) {
+    await touchArtists(task.artistIds).catch(() => {});
+    state.library.artists = await listArtists().catch(() => state.library.artists);
+  }
+
+  if (resultsView) resultsView.render();
+  if (shell) shell.render();
+  return ids;
+}
+
+/* ---------------- 初始化 ---------------- */
+
+async function reloadLibraryData() {
+  const [artists, characters, wardrobes, fragments] = await Promise.all([
+    listArtists(),
+    listCharacters(),
+    listWardrobes(),
+    listFragments(),
+  ]);
+  state.library = { artists, characters, wardrobes, fragments };
+}
+
+async function loadOrCreateBatch() {
+  let batch = null;
+  let tasks = [];
+  try {
+    const batches = await listBatches();
+    batch = batches.length > 0 ? batches[batches.length - 1] : null;
+  } catch (error) {
+    console.warn('读取批次失败', error);
+  }
+
+  if (batch) {
+    try {
+      tasks = await listTasks(batch.id);
+    } catch {
+      tasks = [];
+    }
+    if (recoverInterrupted(batch, tasks) || normalizeEmptyArtistModes(batch)) {
+      await saveBatch(batch).catch(() => {});
+      await saveTasks(tasks).catch(() => {});
+    }
+  } else {
+    batch = createDraft();
+    await saveBatch(batch).catch(() => {});
+  }
+
+  state.batch = batch;
+  state.tasks = tasks;
+  state.selectedGroupId = batch.groups[0]?.id ?? null;
+  engine.load(batch, tasks);
+  state.engineState = engine.getState();
+}
+
+function buildDom() {
+  const mount = document.getElementById('app');
+  shell = createShell(app);
+  mount.replaceChildren(shell.el);
+
+  batchView = createBatchView(app);
+  queueView = createQueueView(app);
+  resultsView = createResultsView(app);
+  paramsView = createParamsView(app);
+  settingsView = createSettingsView(app);
+  libraryView = createLibraryView(app);
+
+  const center = h(
+    'section',
+    { class: 'panel center-panel' },
+    queueView.el,
+    resultsView.el,
+  );
+  const workbench = h('div', { class: 'stage' }, batchView.el, center, paramsView.el);
+
+  shell.viewRoot.replaceChildren(workbench, libraryView.el, settingsView.el);
+  app.views = { workbench, library: libraryView.el, settings: settingsView.el };
+}
+
+function renderAll() {
+  shell.render();
+  batchView.render();
+  paramsView.render();
+  queueView.render();
+  resultsView.render();
+  settingsView.render();
+  libraryView.render();
+}
+
+/* ---------------- actions ---------------- */
+
+function setView(view) {
+  state.view = view;
+  for (const [id, el] of Object.entries(app.views ?? {})) {
+    el.hidden = id !== view;
+  }
+  if (view === 'settings') settingsView.render();
+  if (view === 'library') libraryView.render();
+  if (view === 'workbench') {
+    batchView.render();
+    paramsView.render();
+    queueView.render();
+    resultsView.render();
+  }
+  shell.render();
+}
+
+function setNotice(notice) {
+  state.notice = notice;
+  shell.renderNotice();
+}
+
+function saveSettings(patch) {
+  const next = { ...state.settings, ...(patch ?? {}) };
+  next.apiBaseUrl = normalizeBaseUrl(next.apiBaseUrl);
+  next.proxyUrl = normalizeProxyUrl(next.proxyUrl);
+  state.settings = persistSettings(next);
+  settingsView.render();
+  shell.render();
+  return state.settings;
+}
+
+function saveToken(token, options = {}) {
+  state.token = setToken(token, options);
+  state.settings = loadSettings();
+  settingsView.render();
+  shell.render();
+}
+
+async function testConnection() {
+  if (state.busy) return;
+  state.busy = true;
+  state.connection = null;
+  shell.render();
+  settingsView.render();
+  try {
+    const account = await nai.testConnection();
+    state.connection = account;
+    toast(`连接成功：${account.tierLabel}${account.active ? '' : '（未激活）'}`);
+  } catch (error) {
+    state.connection = {
+      error: {
+        message: error?.message ?? String(error),
+        correlationId: error?.correlationId ?? null,
+        kind: error?.kind ?? 'unknown',
+      },
+    };
+    setNotice({ type: 'error', text: error?.message ?? String(error) });
+  } finally {
+    state.busy = false;
+    shell.render();
+    settingsView.render();
+    // 费用资格提示依赖账号档位/额度，连接结果变了要重画工作台底栏
+    paramsView?.render();
+  }
+}
+
+function setAutoConfirmed(confirmed) {
+  setAutoQueueConfirmed(Boolean(confirmed));
+  state.autoConfirmed = Boolean(confirmed);
+  settingsView.render();
+  toast(confirmed ? '已记住：不再弹自动队列确认' : '已重置：下次自动队列会再确认');
+}
+
+async function newBatch() {
+  if (engine.running) {
+    engine.stop();
+    await engine.waitForIdle();
+  }
+  const draft = createDraft();
+  state.batch = draft;
+  state.tasks = [];
+  state.selectedResultId = null;
+  state.selectedGroupId = draft.groups[0]?.id ?? null;
+  state.rightTab = 'group';
+  clearPreview();
+  engine.load(draft, []);
+  state.engineState = engine.getState();
+  await saveBatch(draft).catch(() => {});
+  await refreshBatchList();
+  batchView.render();
+  paramsView.render();
+  queueView.render();
+  resultsView.render();
+  shell.render();
+  toast('已新建草稿批次');
+}
+
+/**
+ * 删除当前批次：只删批次与任务记录，已生成的结果图留在结果历史里。
+ * 删完自动切到最近一个批次；一个都不剩就新建草稿。
+ */
+async function deleteBatch() {
+  const batch = state.batch;
+  if (!batch) return;
+  if (engine.running) {
+    toast('运行中不能删除批次，先停止');
+    return;
+  }
+
+  let tasks = state.tasks ?? [];
+  try {
+    const stored = await listTasks(batch.id);
+    if (stored.length > 0) tasks = stored;
+  } catch {
+    // 读不到就用内存里的；删除仍继续。
+  }
+
+  const ok = await openModal({
+    title: `删除批次「${batch.name || '未命名批次'}」？`,
+    body: `会删除这个批次与它的 ${tasks.length} 条任务记录；已经生成的结果图会留在结果历史里，不会删图。`,
+    confirmLabel: '删除批次',
+    danger: true,
+  });
+  if (!ok) return;
+
+  const id = batch.id;
+  for (const task of tasks) {
+    await dbRemove('tasks', task.id).catch(() => {});
+  }
+  await dbDeleteBatch(id).catch(() => {});
+
+  state.tasks = [];
+  const remaining = await listBatches().catch(() => []);
+  state.batches = remaining;
+
+  if (remaining.length > 0) {
+    await switchBatch(remaining[remaining.length - 1].id);
+  } else {
+    await newBatch();
+  }
+  await refreshBatchList();
+  batchView.render();
+  toast('已删除批次；结果图仍保留在历史里');
+}
+
+/**
+ * 结果回查的两个动作（启动包 §3.1 B）：
+ * - `copy`   ：复制为新任务，seed 用新的随机值；
+ * - `replay` ：按快照复跑，seed 锁定为结果里的 seed。
+ * 两者都新建批次、不自动开始，原批次 / 原结果 / 原图不动。
+ */
+async function cloneResult(resultId, mode = 'replay') {
+  const kind = mode === 'copy' ? 'copy' : 'replay';
+  const result = state.results.find((item) => item.id === resultId) ?? null;
+  if (!result) {
+    setNotice({ type: 'error', text: '这条结果已经不在本地了，无法复制。' });
+    return;
+  }
+
+  let draft;
+  try {
+    draft = batchFromResult(result, { mode: kind });
+  } catch (error) {
+    setNotice({ type: 'error', text: error?.message ?? String(error) });
+    return;
+  }
+
+  if (engine.running) {
+    engine.stop();
+    await engine.waitForIdle();
+  }
+  // 先把当前批次的停止状态落盘，再切到新批次；原批次不会被覆盖。
+  if (state.batch) await persistNow();
+
+  state.batch = draft;
+  state.tasks = [];
+  state.selectedResultId = result.id;
+  state.selectedGroupId = draft.groups[0]?.id ?? null;
+  state.rightTab = 'group';
+  clearPreview();
+  engine.load(draft, []);
+  state.engineState = engine.getState();
+  state.engineRunning = false;
+
+  await saveBatch(draft).catch(() => {});
+  await refreshBatchList();
+  setView('workbench');
+  batchView.render();
+  paramsView.render();
+  queueView.render();
+  resultsView.render();
+  shell.render();
+
+  toast(
+    kind === 'copy'
+      ? '已复制为新批次：开始后会用新的随机 seed'
+      : '已按快照新建批次：seed 与参数已锁定',
+  );
+}
+
+function selectGroup(id) {
+  if (!state.batch) return;
+  state.selectedGroupId = id;
+  state.rightTab = 'group';
+  if (state.view !== 'workbench') setView('workbench');
+  batchView.render();
+  paramsView.render();
+}
+
+function setRightTab(tab) {
+  state.rightTab = tab === 'shared' ? 'shared' : 'group';
+  paramsView.render();
+}
+
+function addGroup() {
+  if (!state.batch) return;
+  if (state.engineRunning) {
+    toast('运行中不能改组，先暂停/停止');
+    return;
+  }
+  if (state.batch.groups.length >= LIMITS.maxGroups) return;
+  const group = createGroup();
+  state.batch.groups.push(group);
+  state.selectedGroupId = group.id;
+  state.rightTab = 'group';
+  schedulePersist();
+  batchView.render();
+  paramsView.render();
+}
+
+function removeGroup(id) {
+  if (!state.batch) return;
+  if (state.engineRunning) {
+    toast('运行中不能删组，先暂停/停止');
+    return;
+  }
+  const index = state.batch.groups.findIndex((group) => group.id === id);
+  if (index < 0) return;
+  const group = state.batch.groups[index];
+  const letter = String.fromCharCode(65 + index);
+  void openModal({
+    title: `删除 ${letter} 组？`,
+    body: `「${(group.prompt || '未填写 prompt').slice(0, 40)}」这一组及其 ${group.count ?? 1} 张会从批次里移除；已经生成的结果不受影响。`,
+    confirmLabel: '删除',
+    danger: true,
+  }).then((ok) => {
+    if (!ok) return;
+    state.batch.groups = state.batch.groups.filter((item) => item.id !== id);
+    if (state.selectedGroupId === id) {
+      state.selectedGroupId = state.batch.groups[0]?.id ?? null;
+    }
+    schedulePersist();
+    batchView.render();
+    paramsView.render();
+  });
+}
+
+function changeModel(modelId) {
+  const model = getModel(modelId);
+  if (!model.available) {
+    toast(`${model.label} 还没接入（V3 后置到 v1）`);
+    batchView.render();
+    paramsView.render();
+    return;
+  }
+  const prev = state.batch.shared;
+  const defaults = defaultSharedFor(modelId);
+  state.batch.shared = {
+    ...defaults,
+    seedMode: prev.seedMode,
+    seed: prev.seed,
+    intervalMode: prev.intervalMode,
+    intervalSec: prev.intervalSec,
+    samplesPerRequest: prev.samplesPerRequest ?? defaults.samplesPerRequest,
+    // 模式是提示词层面的，不该因为换模型被悄悄重置；新模型不支持 Furry 时收回 anime。
+    modelMode: model.hasFurryMode ? prev.modelMode ?? defaults.modelMode : 'anime',
+    auto: prev.auto,
+    transparent: false,
+  };
+  const maxCharacters = Math.min(4, model.maxCharacters || 0);
+  for (const group of state.batch.groups) {
+    if (group.characterSlots.length > maxCharacters) {
+      group.characterSlots.length = maxCharacters;
+    }
+  }
+  schedulePersist();
+  batchView.render();
+  paramsView.render();
+}
+
+/** V5 Effort：只换模型 ID 与锁死项，其余共用参数保留（见 验收/V5-Effort-核对.md）。 */
+function changeEffort(level) {
+  if (!state.batch) return;
+  if (state.engineRunning) {
+    toast('运行中不能换 Effort，先暂停/停止');
+    return;
+  }
+  const next = withEffort(state.batch.shared, level);
+  if (next === state.batch.shared) return;
+  state.batch.shared = next;
+  schedulePersist();
+  batchView.render();
+  paramsView.render();
+}
+
+/** 把画师串插进当前选中的组（库页「用于本组」）。 */
+function insertArtist(artist) {
+  const batch = state.batch;
+  if (!batch) return;
+  if (state.engineRunning) {
+    toast('运行中不能改组，先暂停/停止');
+    return;
+  }
+  const group =
+    batch.groups.find((item) => item.id === state.selectedGroupId) ?? batch.groups[0] ?? null;
+  if (!group) {
+    toast('先建一个组');
+    return;
+  }
+  const index = batch.groups.indexOf(group);
+  group.artistMode = 'manual';
+  group.artistText = artist.text ?? artist.name ?? '';
+  state.selectedGroupId = group.id;
+  state.rightTab = 'group';
+  schedulePersist();
+  setView('workbench');
+  batchView.render();
+  paramsView.render();
+  toast(`已设为 ${String.fromCharCode(65 + index)} 组的画师串`);
+}
+
+async function startFresh() {
+  const batch = state.batch;
+  const total = totalTasks(batch);
+  const images = countImages(batch);
+  if (total === 0) {
+    setNotice({ type: 'error', text: '至少要有 1 张才能开始。' });
+    return;
+  }
+  if (images > LIMITS.maxImages) {
+    setNotice({
+      type: 'error',
+      text: `整批会出 ${images} 张，超过上限 ${LIMITS.maxImages}（含「每次请求张数」），请减少组、每组次数或每次张数。`,
+    });
+    return;
+  }
+
+  let model;
+  try {
+    model = getModel(batch.shared.model);
+  } catch (error) {
+    setNotice({ type: 'error', text: error.message });
+    return;
+  }
+  if (!model.available) {
+    setNotice({ type: 'error', text: `${model.label} 还没接入。` });
+    return;
+  }
+  const errors = validateShared(batch.shared, model);
+  if (errors.length > 0) {
+    setNotice({ type: 'error', text: `参数有问题：${errors.join('；')}` });
+    return;
+  }
+
+  if (batch.shared.auto !== false && !state.autoConfirmed) {
+    const result = await confirmAutoQueue();
+    if (!result.ok) {
+      batch.shared.auto = false;
+      schedulePersist();
+      batchView.render();
+      toast('已改用手动推进模式');
+      return;
+    }
+    if (result.remember) {
+      setAutoQueueConfirmed(true);
+      state.autoConfirmed = true;
+    }
+  }
+
+  const fallbacks = fallbackEmptyDrawPools(batch);
+  if (fallbacks.length > 0) {
+    schedulePersist();
+    const letters = fallbacks.join('、');
+    setNotice({
+      type: 'warn',
+      text: `${letters} 组是随机抽签但没勾选任何库条目，已回退为手动输入；请选好抽签池再开始。`,
+    });
+    toast(`${letters} 组抽签池为空，已回退为手动`);
+    batchView.render();
+    paramsView.render();
+  }
+
+  const tasks = expandTasks(batch, { artists: state.library.artists });
+  batch.status = BatchStatus.running;
+  batch.pauseReason = null;
+  batch.startedAt = Date.now();
+
+  await saveBatch(batch).catch(() => {});
+  await saveTasks(tasks).catch(() => {});
+  await refreshBatchList();
+
+  state.tasks = tasks;
+  engine.load(batch, tasks);
+  engine.start();
+  state.engineState = engine.getState();
+  shell.render();
+}
+
+/**
+ * 「再跑一批」：把当前批次复制成新批次并立即开始。
+ * 旧批次、旧任务、旧结果都留在历史里；新批次用新的 batchId。
+ */
+async function rerunBatch() {
+  if (!state.batch || engine.running) return false;
+  const source = state.batch;
+  const draft = cloneBatchDraft(source);
+
+  state.batch = draft;
+  state.tasks = [];
+  state.selectedGroupId = draft.groups[0]?.id ?? null;
+  state.rightTab = 'group';
+  clearPreview();
+  engine.load(draft, []);
+  state.engineState = engine.getState();
+  state.engineRunning = false;
+
+  await saveBatch(draft).catch(() => {});
+  await refreshBatchList();
+  batchView.render();
+  paramsView.render();
+  queueView.render();
+  resultsView.render();
+  shell.render();
+
+  toast(`已新建「${draft.name}」`);
+  await startFresh();
+  return true;
+}
+
+async function startOrResume() {
+  if (!state.batch) return;
+  const tasks = state.engineState?.tasks ?? state.tasks;
+  const queued = tasks.some((task) => task.status === TaskStatus.queued);
+  const running = Boolean(state.engineState?.running);
+  if (running) return;
+
+  if (tasks.length > 0) {
+    if (!queued) {
+      // 旧版本这里是一个死胡同（按钮永远禁用）。现在直接复制成新批次再跑，
+      // 既保留旧结果，也避免用户被迫手动「新建」再重填 prompt。
+      await rerunBatch();
+      return;
+    }
+
+    if (state.batch.shared.auto !== false && !state.autoConfirmed) {
+      const result = await confirmAutoQueue();
+      if (!result.ok) {
+        state.batch.shared.auto = false;
+        schedulePersist();
+        batchView.render();
+        return;
+      }
+      if (result.remember) {
+        setAutoQueueConfirmed(true);
+        state.autoConfirmed = true;
+      }
+    }
+    engine.resume();
+    return;
+  }
+
+  await startFresh();
+}
+
+function pauseQueue() {
+  engine.pause('user');
+  schedulePersist();
+}
+
+function stopQueue() {
+  engine.stop();
+  schedulePersist();
+}
+
+function retryFailed() {
+  const count = engine.retryFailed();
+  if (count > 0) {
+    toast(`已重新排队 ${count} 项失败任务`);
+    engine.resume();
+  }
+}
+
+function advanceOne() {
+  void engine.advanceOnce();
+}
+
+async function abortBatch() {
+  const ok = await openModal({
+    title: '清空这一批的任务记录？',
+    body: '会停止当前请求、删除本批任务记录并把批次恢复为草稿。已经生成的结果图不会被删除。',
+    confirmLabel: '清空任务',
+    danger: true,
+  });
+  if (!ok) return;
+
+  engine.stop();
+  await engine.waitForIdle();
+  for (const task of state.tasks) {
+    await dbRemove('tasks', task.id).catch(() => {});
+  }
+  state.tasks = [];
+  state.batch.status = BatchStatus.draft;
+  state.batch.pauseReason = null;
+  engine.load(state.batch, []);
+  state.engineState = engine.getState();
+  await saveBatch(state.batch).catch(() => {});
+  batchView.render();
+  queueView.render();
+  shell.render();
+}
+
+function selectResult(id) {
+  state.selectedResultId = id;
+  resultsView.render();
+}
+
+async function deleteResult(id) {
+  await dbDeleteResult(id).catch(() => {});
+  state.results = state.results.filter((item) => item.id !== id);
+  if (state.selectedResultId === id) state.selectedResultId = null;
+  resultsView.render();
+  toast('已删除本地结果');
+}
+
+async function clearHistory() {
+  const ok = await openModal({
+    title: '清空全部结果图？',
+    body: '只删本地 IndexedDB 里的图片与快照，不影响 NovelAI 侧记录。批次与任务记录保留。',
+    confirmLabel: '清空结果',
+    danger: true,
+  });
+  if (!ok) return;
+  for (const result of state.results) {
+    await dbDeleteResult(result.id).catch(() => {});
+  }
+  state.results = [];
+  state.selectedResultId = null;
+  releaseResultUrls();
+  resultsView.render();
+  settingsView.render();
+  toast('已清空结果图');
+}
+
+async function reloadLibrary() {
+  await reloadLibraryData();
+  batchView.render();
+  libraryView.render();
+}
+
+async function saveLibraryItem(type, payload) {
+  if (type === 'artists') await saveArtist(payload);
+  else if (type === 'characters') await saveCharacter(payload);
+  else if (type === 'wardrobes') await saveWardrobe(payload);
+  else if (type === 'fragments') await saveFragment(payload);
+  await reloadLibraryData();
+  libraryView.render();
+  if (state.view === 'workbench') {
+    batchView.render();
+    paramsView.render();
+  }
+}
+
+async function deleteLibraryItem(type, id) {
+  if (type === 'artists') await deleteArtist(id);
+  else if (type === 'characters') await deleteCharacter(id);
+  else if (type === 'wardrobes') await deleteWardrobe(id);
+  else if (type === 'fragments') await deleteFragment(id);
+  await reloadLibraryData();
+  libraryView.render();
+  if (state.view === 'workbench') {
+    batchView.render();
+    paramsView.render();
+  }
+}
+
+Object.assign(app.actions, {
+  setView,
+  setNotice,
+  saveSettings,
+  saveToken,
+  testConnection,
+  setAutoConfirmed,
+  newBatch,
+  deleteBatch,
+  rerunBatch,
+  switchBatch,
+  selectGroup,
+  setRightTab,
+  insertArtist,
+  renderBatchView: () => batchView?.render(),
+  addGroup,
+  removeGroup,
+  changeModel,
+  changeEffort,
+  startBatch: startOrResume,
+  startOrResume,
+  pauseQueue,
+  stopQueue,
+  retryFailed,
+  advanceOne,
+  abortBatch,
+  selectResult,
+  cloneResult,
+  deleteResult,
+  clearHistory,
+  reloadLibrary,
+  saveLibraryItem,
+  deleteLibraryItem,
+  scheduleDraftSave: schedulePersist,
+});
+
+// 调试 / 端到端测试用：只读状态 + 显式 actions。不参与渲染逻辑。
+if (typeof window !== 'undefined') {
+  window.__nai = app;
+}
+
+/* ---------------- 启动 ---------------- */
+
+async function boot() {
+  state.token = getToken();
+  state.autoConfirmed = isAutoQueueConfirmed();
+
+  buildDom();
+
+  nai = createNaiClient({
+    getSettings: () => ({
+      apiBaseUrl: state.settings.apiBaseUrl,
+      proxyUrl: state.settings.proxyUrl,
+      token: state.token,
+    }),
+  });
+
+  engine = new QueueEngine({
+    transport: {
+      send: (request, options) => nai.generate(request, options),
+    },
+    buildRequest: (task, batch, group) => {
+      try {
+        const request = buildRequest({ batch, group, task, lib: state.library });
+        task.promptSubmitted = request.input;
+        task.negative = request.parameters.negative_prompt;
+        task.paramsSnapshot = request.parameters;
+        return request;
+      } catch (error) {
+        if (error instanceof PayloadError) {
+          error.kind = 'bad_request';
+        }
+        throw error;
+      }
+    },
+    persistResult,
+    onUpdate: handleEngineUpdate,
+  });
+  engine.onProgress = handleProgress;
+
+  try {
+    await openDb();
+  } catch (error) {
+    setNotice({ type: 'error', text: `本地数据库不可用：${error.message}。刷新后会丢记录。` });
+  }
+
+  try {
+    await reloadLibraryData();
+  } catch (error) {
+    console.warn('读取本地库失败', error);
+  }
+
+  try {
+    state.results = await listResults();
+  } catch (error) {
+    state.results = [];
+  }
+
+  await loadOrCreateBatch();
+  await refreshBatchList();
+
+  renderAll();
+  setView('workbench');
+
+  if (state.batch?.status === BatchStatus.paused && state.batch.pauseReason === 'interrupted') {
+    setNotice({ type: 'info', text: '上次运行被刷新中断：队列已暂停，原来发送中的那张标为「状态不明」，不会自动重发。' });
+  }
+}
+
+boot().catch((error) => {
+  console.error(error);
+  const mount = document.getElementById('app');
+  if (mount) {
+    mount.replaceChildren(
+      h(
+        'div',
+        { class: 'panel', style: { margin: '40px auto', maxWidth: '720px', padding: '16px' } },
+        h('h2', {}, '启动失败'),
+        h('pre', { class: 'text-block' }, String(error?.stack ?? error)),
+      ),
+    );
+  }
+});
