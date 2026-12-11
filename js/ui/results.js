@@ -8,7 +8,6 @@
 import { h, clear, icon, ICONS, formatDate, formatBytes } from './dom.js';
 import { brandEmptyArt, openModal, toast } from './shell.js';
 import { cleanPngBlob, cleanFileName, countPngChunks } from '../image/png-clean.js';
-import { deepCleanFileName, deepCleanPngBlob } from '../image/png-deep-clean.js';
 import { STEALTH_MARKER, detectStealthPngComp } from '../image/png-alpha.js';
 import { openBatchDownload } from './batch-download.js';
 import { openPngViewer } from './png-viewer.js';
@@ -73,8 +72,8 @@ function artistSourceLabel(source) {
 }
 
 /**
- * 清洁导出：生成一个去掉 PNG 文本块的新 Blob 再下载，原图 / 记录都不变。
- * 默认关闭 = 只有点这个按钮才会清理，普通「下载原图」永远保留元数据。
+ * 清洁导出：生成一个去掉 PNG 文本块和 alpha LSB 隐式参数的新 Blob 再下载，原图 / 记录都不变。
+ * 普通「下载原图」仍然保留元数据；所有「清洁副本」入口都走深度清洁。
  */
 async function downloadCleanCopy(result) {
   try {
@@ -101,32 +100,6 @@ async function downloadCleanCopy(result) {
     );
   } catch (error) {
     toast(error?.message ?? '导出清洁副本失败');
-  }
-}
-
-/**
- * 深度清洁导出（§3.4 第 7 项）：去文本块 + 清 alpha LSB。
- * 和「清洁副本」分开：这一步**有损**（alpha 最多差 1/255），所以是独立按钮、独立文件名。
- */
-async function downloadDeepCleanCopy(result) {
-  try {
-    const clean = await deepCleanPngBlob(result?.blob);
-    const name = deepCleanFileName(result);
-    const before = countPngChunks(new Uint8Array(await result.blob.arrayBuffer()));
-    const after = countPngChunks(new Uint8Array(await clean.arrayBuffer()));
-    const url = URL.createObjectURL(clean);
-    const link = h('a', { href: url, download: name });
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-    toast(
-      after > 0
-        ? `${name} 里还剩 ${after} 个元数据块，请把这张图发我排查`
-        : `已导出 ${name}：去掉 ${before} 个元数据块、alpha 最低位已清，剩余 0；原图与记录未改动`,
-    );
-  } catch (error) {
-    toast(error?.message ?? '深度清洁失败');
   }
 }
 
@@ -272,18 +245,6 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
           {
             class: 'btn ghost small',
             type: 'button',
-            title: '在「去文本块」之外再清掉 alpha 最低位里的 stealth 水印；有损（alpha 最多差 1/255），原图与记录不变',
-            onclick: () => {
-              void downloadDeepCleanCopy(result);
-            },
-          },
-          '深度清洁',
-        ),
-        h(
-          'button',
-          {
-            class: 'btn ghost small',
-            type: 'button',
             title: '只读检查：这张 PNG 的 alpha 最低位里有没有藏 stealth_pngcomp（去文本块清不掉的那一类）',
             onclick: () => {
               void checkAlphaLsb(result, stealthNote);
@@ -342,7 +303,7 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
       h(
         'div',
         { class: 'hint' },
-        '导出的是新文件 nai-<seed>_clean.png（深度清洁是 _deepclean.png）。要核对元数据，请把下载下来的文件拖进「查 PNG」或第三方工具——页面上这张大图仍然是原图，本来就带元数据。',
+        '导出的是新文件 nai-<seed>_clean.png：同时清除 PNG 文本元数据和 NovelAI alpha LSB 隐式参数。可把下载文件拖进「查 PNG」或官方解析工具核对；页面上这张大图仍然是原图。',
       ),
       stealthNote,
     );

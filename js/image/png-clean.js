@@ -7,8 +7,8 @@
  * - 去掉：`tEXt` / `zTXt` / `iTXt` / `eXIf`
  * - 保留：其余所有 chunk（IHDR / PLTE / IDAT / IEND，以及 tRNS、pHYs、gAMA 等）
  *   —— 用 denylist 而不是 allowlist，避免误删 tRNS 之类会影响像素/透明度的块。
- * - 不处理 alpha 通道 LSB（stealth_pngcomp）；那是 v1.5。
- * - 纯函数只接受字节，不碰 DOM / IndexedDB；`cleanPngBlob` 只是包一层 Blob。
+ * - `stripPngMetadata` 是底层无损操作；面向用户的 `cleanPngBlob` 还会清理 alpha LSB。
+ * - 纯函数只接受字节，不碰 DOM / IndexedDB。
  */
 
 const PNG_SIGNATURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -116,7 +116,9 @@ export async function cleanPngBlob(blob) {
   }
   const bytes = new Uint8Array(await blob.arrayBuffer());
   if (!isPng(bytes)) throw new PngCleanError('这条结果不是 PNG，暂时无法导出清洁副本。');
-  return new Blob([stripPngMetadata(bytes)], { type: 'image/png' });
+  // 动态导入避免 png-clean.js 与深度清洁模块形成静态循环依赖。
+  const { deepCleanPng } = await import('./png-deep-clean.js');
+  return new Blob([await deepCleanPng(bytes)], { type: 'image/png' });
 }
 
 /** 下载文件名：`<原名>_clean.png`，原名与原图下载保持一致。 */

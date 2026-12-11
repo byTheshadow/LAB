@@ -10,7 +10,7 @@ import {
   normalizeAlphaLsb,
 } from '../js/image/png-deep-clean.js';
 import { decodePngPixels, detectStealthPngComp, stealthPixelIndex, STEALTH_MARKER } from '../js/image/png-alpha.js';
-import { countPngChunks, listPngChunkTypes, readPngChunks } from '../js/image/png-clean.js';
+import { cleanPngBlob, countPngChunks, listPngChunkTypes, readPngChunks } from '../js/image/png-clean.js';
 import { crc32 } from '../js/image/crc32.js';
 
 /* ---------- 造真 PNG（与 png-alpha.test 同一套自造编码器） ---------- */
@@ -272,6 +272,22 @@ test('deepCleanPngBlob 输出新 Blob，原 Blob 不变', async () => {
   // 原 Blob 仍然是带水印的
   const sourceBytes = new Uint8Array(await source.arrayBuffer());
   assert.equal((await detectStealthPngComp(sourceBytes)).present, true);
+});
+
+test('用户入口 cleanPngBlob 也会清掉 stealth_pngcomp', async () => {
+  const width = 16;
+  const height = 16;
+  const original = encodePng({
+    width,
+    height,
+    channels: 4,
+    colorType: 6,
+    pixels: embedStealth(solidRgba(width, height, 255), width, height),
+  });
+  const cleaned = await cleanPngBlob(new Blob([original], { type: 'image/png' }));
+  const bytes = new Uint8Array(await cleaned.arrayBuffer());
+  assert.equal((await detectStealthPngComp(bytes)).present, false);
+  assert.equal(countPngChunks(bytes), 0);
 });
 
 test('文件名带 _deepclean，和「清洁副本」区分开', () => {

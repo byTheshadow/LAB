@@ -11,7 +11,7 @@
 import { h, clear } from './dom.js';
 import { openDialog } from './shell.js';
 import { createZip, zipFileName } from '../image/zip.js';
-import { stripPngMetadata } from '../image/png-clean.js';
+import { deepCleanPng } from '../image/png-deep-clean.js';
 import { LIMITS } from '../config/models.js';
 
 function formatBytes(bytes) {
@@ -193,7 +193,7 @@ export function openBatchDownload({ results = [], currentBatchId = null, onDone 
 
   async function bytesOf(item) {
     const original = new Uint8Array(await item.blob.arrayBuffer());
-    return copy === 'clean' ? stripPngMetadata(original) : original;
+    return copy === 'clean' ? deepCleanPng(original) : original;
   }
 
   async function downloadZip(list) {
