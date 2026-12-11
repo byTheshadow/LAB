@@ -31,3 +31,4 @@ import './billing.test.mjs';
 import './disclaimer.test.mjs';
 import './integration.test.mjs';
 import './acceptance-errors.test.mjs';
+import './viewer-follow.test.mjs';

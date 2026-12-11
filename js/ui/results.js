@@ -389,6 +389,9 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
           { class: 'frame-chips' },
           h('span', { class: 'chip-float' }, app.state.modelLabel(result.model ?? '')),
           h('span', { class: 'chip-float mono' }, `seed ${result.seed ?? '—'}`),
+          app.state.viewerFollow === 'pinned'
+            ? h('span', { class: 'chip-float is-pinned', title: '已钉住：新结果不会抢画面' }, '已钉住')
+            : null,
         ),
       );
       if (lastFrameKey !== `r:${result.id}`) {
@@ -421,6 +424,7 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
     const result = selected();
     const list = results();
     const index = result ? list.findIndex((item) => item.id === result.id) : -1;
+    const auto = app.state.viewerFollow !== 'pinned';
 
     const prev = h(
       'button',
@@ -452,6 +456,25 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
     );
 
     const row = h('div', { class: 'btn-row', style: { display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center' } });
+
+    // 跟随 / 钉住（问题 3）：默认跟随最新，主动挑图后钉住。显式开关比隐式恢复好理解，
+    // 钉住时查看器角标也会写「已钉住」，避免用户以为画面卡了。
+    row.appendChild(
+      h(
+        'button',
+        {
+          class: `btn ghost small ${auto ? 'is-on' : ''}`.trim(),
+          type: 'button',
+          'aria-pressed': auto ? 'true' : 'false',
+          title: auto
+            ? '跟随最新：新完成的图会自动显示。点一下钉住当前这张。'
+            : '已钉住当前这张，新结果不再抢画面。点一下恢复跟随最新。',
+          onclick: () => app.actions.toggleViewerFollow(),
+        },
+        auto ? '跟随最新' : '已钉住',
+      ),
+    );
+
     row.append(prev, next);
 
     if (result) {

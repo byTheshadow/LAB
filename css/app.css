@@ -463,6 +463,13 @@ button {
   width: 100%;
 }
 
+/* 工具条里的选中态（「跟随最新」开着时）：沿用 tab / seg 的蓝字蓝底，不新造颜色 */
+.btn.ghost.small.is-on {
+  color: var(--blue-ink);
+  background: var(--blue-tint);
+  border-color: var(--blue);
+}
+
 .icon-btn {
   width: 30px;
   height: 30px;
@@ -1500,6 +1507,14 @@ input[type="range"]::-moz-range-thumb {
   border-color: rgba(255, 255, 255, 0.95);
   color: var(--ink-2);
   box-shadow: 0 4px 14px -10px rgba(60, 90, 160, 0.45);
+}
+
+/* 钉住角标：只在用户主动钉住时出现，用蓝字蓝边（与选中态同一套 token） */
+.chip-float.is-pinned {
+  color: var(--blue-ink);
+  border-color: var(--blue);
+  background: var(--blue-tint);
+  font-weight: 600;
 }
 
 .live-badge {

@@ -17,6 +17,7 @@ import { normalizeBaseUrl, normalizeProxyUrl } from './api/endpoints.js';
 import { createNaiClient } from './api/nai.js';
 import { QueueEngine, BatchStatus, TaskStatus, recoverInterrupted } from './queue/engine.js';
 import { expandTasks, artistPool, cloneBatchDraft, countImages, samplesPerRequest } from './queue/plan.js';
+import { reduceViewer } from './queue/results-index.js';
 import { batchFromResult } from './queue/clone.js';
 import {
   openDb,
@@ -81,6 +82,8 @@ const state = {
   library: { artists: [], characters: [], wardrobes: [], fragments: [] },
   selectedResultId: null,
   selectedGroupId: null,
+  // 查看器跟随 / 钉住（见 js/queue/results-index.js）：auto = 跟着最新一张走。
+  viewerFollow: 'auto',
   rightTab: 'group',
   preview: null,
   notice: null,
@@ -230,7 +233,9 @@ async function switchBatch(id) {
   }
   state.batch = batch;
   state.tasks = tasks;
+  // 换批次 = 换上下文：不沿用上一批的钉住状态，也不假装有选中项。
   state.selectedResultId = null;
+  state.viewerFollow = 'auto';
   state.selectedGroupId = batch.groups[0]?.id ?? null;
   clearPreview();
   engine.load(batch, tasks);
@@ -278,6 +283,23 @@ function handleProgress(task, event) {
     samples: Number(task?.samples) || 1,
   };
   resultsView?.renderViewer();
+}
+
+/* ---------------- 查看器选中（跟随 / 钉住） ---------------- */
+
+/**
+ * 把「查看器显示哪条结果」的决策交给 `js/queue/results-index.js` 的状态机，
+ * 这里只负责把结果写回 state。所有改 `selectedResultId` 的地方都走它，
+ * 避免再出现「某处直接赋值、忘了同步 follow」的第二种真相。
+ */
+function applyViewer(action) {
+  const next = reduceViewer(
+    { follow: state.viewerFollow, selectedResultId: state.selectedResultId },
+    action,
+  );
+  state.viewerFollow = next.follow;
+  state.selectedResultId = next.selectedResultId;
+  return next;
 }
 
 /* ---------------- 引擎回调 ---------------- */
@@ -353,11 +375,12 @@ async function persistResult(task, response, batch) {
     const { removed } = await saveResult(result);
 
     const removedSet = new Set(removed);
+    const selectedEvicted = Boolean(state.selectedResultId) && removedSet.has(state.selectedResultId);
     state.results = [result, ...state.results.filter((item) => item.id !== result.id && !removedSet.has(item.id))];
-    if (state.selectedResultId && removedSet.has(state.selectedResultId)) {
-      state.selectedResultId = null;
-    }
-    if (!state.selectedResultId) state.selectedResultId = result.id;
+    // 容量淘汰把「当前显示的那张」删掉了：钉住的图已经不存在，先退回自动跟随。
+    if (selectedEvicted) applyViewer({ type: 'selection-lost', results: state.results });
+    // 新结果落库：auto 跟着走（多张时循环里每张都会进来，最后一张即最新）；pinned 不抢。
+    applyViewer({ type: 'result-added', result });
   }
 
   task.resultIds = ids;
@@ -537,6 +560,7 @@ async function newBatch() {
   state.batch = draft;
   state.tasks = [];
   state.selectedResultId = null;
+  state.viewerFollow = 'auto';
   state.selectedGroupId = draft.groups[0]?.id ?? null;
   state.rightTab = 'group';
   clearPreview();
@@ -631,7 +655,9 @@ async function cloneResult(resultId, mode = 'replay') {
 
   state.batch = draft;
   state.tasks = [];
+  // 新批次还没跑过：显示来源那张图，模式回到 auto，等新批次的图出来后自然接管。
   state.selectedResultId = result.id;
+  state.viewerFollow = 'auto';
   state.selectedGroupId = draft.groups[0]?.id ?? null;
   state.rightTab = 'group';
   clearPreview();
@@ -976,15 +1002,31 @@ async function abortBatch() {
   shell.render();
 }
 
+/**
+ * 用户主动挑图（点胶片 / 上一张 / 下一张 / 回查跳转）→ 钉住，
+ * 之后完成的新结果不再抢画面。点左栏组行或「跟随最新」才回到 auto。
+ */
 function selectResult(id) {
-  state.selectedResultId = id;
+  applyViewer({ type: 'pin', resultId: id });
   resultsView.render();
+}
+
+/** 显式切换跟随模式；切回 auto 时立刻显示全历史最新的一张。 */
+function setViewerFollow(mode) {
+  if (mode === 'pinned') applyViewer({ type: 'pin' });
+  else applyViewer({ type: 'follow', results: state.results });
+  resultsView.render();
+}
+
+function toggleViewerFollow() {
+  setViewerFollow(state.viewerFollow === 'pinned' ? 'auto' : 'pinned');
 }
 
 async function deleteResult(id) {
   await dbDeleteResult(id).catch(() => {});
   state.results = state.results.filter((item) => item.id !== id);
-  if (state.selectedResultId === id) state.selectedResultId = null;
+  // 删掉的正是当前显示的那张：钉不住，落到剩下的最新一张（没有就空态）。
+  applyViewer({ type: 'selection-lost', results: state.results });
   resultsView.render();
   toast('已删除本地结果');
 }
@@ -1002,6 +1044,7 @@ async function clearHistory() {
   }
   state.results = [];
   state.selectedResultId = null;
+  state.viewerFollow = 'auto';
   releaseResultUrls();
   resultsView.render();
   settingsView.render();
@@ -1067,6 +1110,8 @@ Object.assign(app.actions, {
   advanceOne,
   abortBatch,
   selectResult,
+  setViewerFollow,
+  toggleViewerFollow,
   cloneResult,
   deleteResult,
   clearHistory,
@@ -1139,6 +1184,10 @@ async function boot() {
   }
 
   await loadOrCreateBatch();
+
+  // 刷新后：跟随模式回到 auto，选中项恢复成最近一条结果（不沿用刷新前的旧选中）。
+  applyViewer({ type: 'follow', results: state.results });
+
   await refreshBatchList();
 
   renderAll();
