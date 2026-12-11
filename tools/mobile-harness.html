@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>移动端布局探针</title>
+<style>
+  body { margin: 0; background: #eaeefb; font: 12px/1.5 ui-monospace, Consolas, monospace; color: #1b2540; }
+  .frame-wrap { padding: 8px; }
+  iframe { display: block; border: 0; background: #fafcff; }
+  #report { padding: 10px 14px 28px; white-space: pre-wrap; }
+  .bad { color: #b3261e; font-weight: 700; }
+  .ok { color: #147a58; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="frame-wrap"><iframe id="frame" title="绘境实验室移动端预览"></iframe></div>
+<div id="report">测量中…</div>
+
+<script>
+  // 先把 iframe 摆成目标宽度并开始加载，media query 用的是 iframe 的视口宽度。
+  (function () {
+    const params = new URLSearchParams(location.search);
+    window.__probe = {
+      width: Number(params.get('w') || 390),
+      height: Number(params.get('h') || 844),
+      path: params.get('path') || '/',
+    };
+    const frame = document.getElementById('frame');
+    frame.width = window.__probe.width;
+    frame.height = window.__probe.height;
+    frame.src = window.__probe.path;
+  })();
+</script>
+
+<!-- 用一个慢脚本把 load 事件拖住：应用 boot() 要等 IndexedDB，早截就是空面板。 -->
+<script src="/__hold?ms=6000"></script>
+
+<script>
+  // 这个脚本在 hold 结束之后才执行，此时 iframe 已经真实跑了 6 秒，boot 早就完成。
+  (function () {
+    const frame = document.getElementById('frame');
+    const report = document.getElementById('report');
+
+    const short = (value, n) => {
+      const text = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+      return text.length > n ? text.slice(0, n) + '…' : text;
+    };
+
+    const pathOf = (el, doc) => {
+      const parts = [];
+      let node = el;
+      for (let depth = 0; node && node !== doc.body && depth < 4; depth += 1) {
+        const cls = String(node.className || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).join('.');
+        parts.unshift(node.tagName.toLowerCase() + (cls ? '.' + cls : ''));
+        node = node.parentElement;
+      }
+      return parts.join('>');
+    };
+
+    function measure() {
+      const doc = frame.contentDocument;
+      const win = frame.contentWindow;
+      if (!doc || !win) return ['读不到 iframe 文档（跨源？）'];
+
+      const vw = win.innerWidth;
+      const lines = [];
+      // 每次测量前清掉上一轮画的红框，避免旧标记误导截图
+      for (const el of doc.querySelectorAll('[style*="outline"]')) {
+        el.style.outline = '';
+        el.style.outlineOffset = '';
+      }
+      const text = (doc.body.innerText || '').trim();
+      lines.push(`视口 ${vw}×${win.innerHeight} · 正文 ${text.length} 字 · scrollWidth ${doc.documentElement.scrollWidth}`);
+      if (text.length === 0) lines.push('<span class="bad">✗ 页面没有内容：boot() 没跑完</span>');
+
+      // 横向溢出：只有真的把 scrollWidth 撑破了才画红框（left < 0 不会撑破，单列出来）
+      const overflowing = [];
+      const offscreenLeft = [];
+      const hasOverflow = doc.documentElement.scrollWidth > vw + 1;
+      for (const el of doc.querySelectorAll('body *')) {
+        const style = win.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 1 || rect.height < 1) continue;
+        const right = rect.right > vw + 1;
+        const left = rect.left < -1;
+        if (!right && !left) continue;
+        if (hasOverflow && right) {
+          el.style.outline = '2px solid #e01b24';
+          el.style.outlineOffset = '-2px';
+          overflowing.push(
+            `${pathOf(el, doc)}  left=${Math.round(rect.left)} right=${Math.round(rect.right)} w=${Math.round(rect.width)}  "${short(el.textContent, 28)}"`,
+          );
+        } else if (left) {
+          offscreenLeft.push(`${pathOf(el, doc)}  left=${Math.round(rect.left)} w=${Math.round(rect.width)}`);
+        }
+        if (overflowing.length >= 12) break;
+      }
+      if (hasOverflow) {
+        lines.push(`<span class="bad">✗ 横向溢出 ${doc.documentElement.scrollWidth} > ${vw}</span>`);
+        lines.push(...overflowing);
+      } else {
+        lines.push('<span class="ok">✓ 无横向溢出</span>');
+      }
+      if (offscreenLeft.length) {
+        lines.push(`（有元素超出左边界 ${offscreenLeft.length} 个，不撑破页面，供参考）\n   ${offscreenLeft.slice(0, 4).join('\n   ')}`);
+      }
+
+      // 可点区域太小（手机上点不中）。40×40 是保守下限。
+      const small = [];
+      const selector = 'button, a[href], input, select, textarea, [role="button"], [tabindex="0"]';
+      for (const el of doc.querySelectorAll(selector)) {
+        const style = win.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') continue;
+        if (el.type === 'hidden') continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 1 || rect.height < 1) continue;
+        if (rect.width < 40 || rect.height < 40) {
+          small.push(`${pathOf(el, doc)}  ${Math.round(rect.width)}×${Math.round(rect.height)}  "${short(el.getAttribute('aria-label') || el.textContent || el.name || el.type, 24)}"`);
+        }
+      }
+      lines.push(
+        small.length
+          ? `! 小于 40×40 的可点元素 ${small.length} 个：\n   ${small.slice(0, 8).join('\n   ')}`
+          : '✓ 可点元素都 ≥ 40×40',
+      );
+
+      const stage = [...doc.querySelectorAll('.stage > *')].map(
+        (el) => `${short(String(el.className || '').split(/\s+/)[0], 18)}=${Math.round(el.getBoundingClientRect().height)}px`,
+      );
+      if (stage.length) lines.push(`舞台顺序 ${stage.join(' · ')}`);
+
+      const topbar = doc.querySelector('.topbar');
+      if (topbar) {
+        const r = topbar.getBoundingClientRect();
+        lines.push(`顶栏 ${Math.round(r.width)}×${Math.round(r.height)}px`);
+      }
+
+      // 参数页脚是不是真的吸在视口底部（手机上「开始」必须随手可点）。
+      const foot = doc.querySelector('.params-foot');
+      if (foot) {
+        const style = win.getComputedStyle(foot);
+        const r = foot.getBoundingClientRect();
+        const distance = Math.round(win.innerHeight - r.bottom);
+        lines.push(
+          `参数页脚 position=${style.position} · 距视口底 ${distance}px（0 = 正吸底）· 高 ${Math.round(r.height)}px`,
+        );
+        const primary = foot.querySelector('.btn.pri');
+        if (primary) {
+          const pr = primary.getBoundingClientRect();
+          lines.push(`开始按钮 ${Math.round(pr.width)}×${Math.round(pr.height)}px · 可见=${pr.bottom <= win.innerHeight + 1}`);
+        }
+      }
+      return lines;
+    }
+
+    report.innerHTML = measure().join('\n');
+    document.title = 'measured';
+
+    // `?scroll=bottom`：把 iframe 滚到底，用来核对「开始」是不是真的吸在底部。
+    const scrollMode = new URLSearchParams(location.search).get('scroll');
+    if (scrollMode === 'bottom') {
+      try {
+        frame.contentWindow.scrollTo(0, frame.contentDocument.documentElement.scrollHeight);
+      } catch (error) {
+        report.innerHTML += '\n滚动失败：' + error.message;
+      }
+      report.innerHTML = measure().join('\n') + '\n（已滚到底）';
+    }
+
+    // 6 秒不够时（机器忙、IndexedDB 慢）再用 document.write 插一段阻塞脚本，
+    // 仍然在解析阶段，能把 load 再往后拖一轮 —— 不能靠 setTimeout，那会越过 load。
+    let attempts = 0;
+    while (attempts < 3 && (frame.contentDocument.body.innerText || '').trim().length === 0) {
+      attempts += 1;
+      document.write('<script src="/__hold?ms=3000"><\/script>');
+    }
+    if (attempts > 0) {
+      report.innerHTML = measure().join('\n');
+    }
+  })();
+</script>
+</body>
+</html>

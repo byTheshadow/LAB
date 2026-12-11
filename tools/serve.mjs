@@ -400,7 +400,25 @@ function logApiRequest(req, url) {
   if (/^\/(user|ai|proxy)(\/|$)/.test(url.pathname)) console.log(`[api] ${req.method} ${url.pathname}${url.search}`);
 }
 
+/**
+ * 仅开发用的「慢脚本」端点：`/__hold?ms=3000` 睡一会儿再回一段空 JS。
+ *
+ * 为什么需要它：Chrome 的 `--screenshot` 在 load 事件之后才截图，而本应用 boot()
+ * 要等 IndexedDB（虚拟时间下永不返回）。用一个慢脚本把 load 拖住，就能截到
+ * 真正渲染完的页面。`tools/mobile-harness.html` 靠它工作；正式页面不会引用。
+ */
+async function handleHold(req, res, url) {
+  const ms = Math.min(Math.max(Number(url.searchParams.get('ms')) || 2000, 0), 20000);
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  const body = Buffer.from('/* held */', 'utf8');
+  res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+  res.setHeader('Content-Length', body.length);
+  res.writeHead(200);
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
 async function route(req, res, url, root) {
+  if (url.pathname === '/__hold') return handleHold(req, res, url);
   if (url.pathname === '/user/subscription') return handleSubscription(req, res, url);
   if (url.pathname === '/ai/generate-image-stream') return handleGenerate(req, res, url);
   if (url.pathname === '/proxy') return handleProxy(req, res, url, root);

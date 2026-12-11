@@ -2576,3 +2576,256 @@ pre.text-block {
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
+
+/* ---------- 移动端 / 触摸（2026-12-11 用户指定：手机要能正常看、能操作） ---------- */
+
+/*
+ * 只改「怎么排、怎么点」，不改视觉语言（DESIGN.md 的色板、玻璃只用于容器、
+ * 动效预算都不动）。四条主线：
+ *   1. 导航落到屏幕底部 —— 单手拇指够得着，顶栏也就不必挤成三行；
+ *   2. 可点元素 ≥ 44（图标按钮 ≥ 40），输入框 16px 以免 iOS 聚焦时自动放大；
+ *   3. 「开始 / 继续」吸底，不必滚两屏才点得到；
+ *   4. 弹窗 / 浮层按视口收窄，不越界。
+ */
+
+@media (max-width: 1040px) {
+  /* 参数面板不再裁切，页脚才能吸在视口底部 */
+  .params-panel {
+    overflow: visible;
+  }
+
+  .params-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 12;
+    padding: 10px 14px 12px;
+    background: rgba(255, 255, 255, 0.94);
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+    box-shadow: 0 -12px 26px -20px rgba(80, 110, 190, 0.55);
+  }
+
+  /* — 触摸目标（平板也是手指点的，所以放在 1040 这一档） — */
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .icon-btn svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .btn {
+    min-height: 40px;
+    padding: 9px 15px;
+  }
+
+  .btn.small {
+    min-height: 40px;
+    padding: 9px 12px;
+  }
+
+  /* 主行动（开始 / 继续）给足高度，拇指好按 */
+  .params-foot .btn.pri {
+    min-height: 48px;
+    font-size: var(--fs-lg);
+  }
+
+  .chip {
+    padding: 6px 10px;
+    min-height: 36px;
+  }
+
+  /* ⓘ 的视觉尺寸不变，但点按热区放大到 40（负 margin 抵掉，不撑版面） */
+  .help-btn {
+    width: 40px;
+    height: 40px;
+    margin: -13px;
+    padding: 0;
+  }
+
+  /* 「本组 / 共用」与数量步进器是高频操作，给足高度 */
+  .params-tabs button {
+    min-height: 40px;
+  }
+
+  .stepper button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .add-group {
+    min-height: 44px;
+  }
+
+  /* 16px 以下 iOS / iPadOS Safari 聚焦输入框时会自动放大整页 */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  input:not([type='checkbox']):not([type='range']):not([type='file']),
+  select {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 680px) {
+  /* — 顶栏：只留品牌 + 状态，导航挪到底部 — */
+  .topbar {
+    height: auto;
+    min-height: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 8px 12px;
+  }
+
+  .brand {
+    order: 1;
+  }
+
+  /* 导航移到底部后，顶栏不再需要把品牌推开的空档 */
+  .topbar .spacer {
+    display: none;
+  }
+
+  .brand .mark {
+    width: 30px;
+    height: 30px;
+  }
+
+  .brand-text strong {
+    font-size: var(--fs-lg);
+  }
+
+  .brand-text small {
+    display: none;
+  }
+
+  .chips {
+    order: 3;
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .chip {
+    padding: 6px 10px;
+    font-size: var(--fs-xs);
+    min-height: 40px;
+  }
+
+  .tabs {
+    order: 2;
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    z-index: 40;
+    padding: 6px;
+    background: rgba(255, 255, 255, 0.86);
+    box-shadow: var(--shadow-pop), inset 0 1px 0 #fff;
+  }
+
+  .tab {
+    flex: 1;
+    min-height: 46px;
+    padding: 10px 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--fs-md);
+    /* 固定条在底部，点按态要有回馈（触摸没有 hover） */
+    transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+  }
+
+  .tab:active {
+    background: rgba(91, 134, 255, 0.1);
+  }
+
+  /* 给固定导航条留出位置，最后一块内容不会被盖住 */
+  .view-root {
+    padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* — 触摸目标已在 ≤1040 那档统一处理，这里只留手机上额外的 — */
+
+  /* — 舞台 — */
+  .stage {
+    padding: 0 10px 14px;
+    gap: 12px;
+  }
+
+  .viewer {
+    min-height: 0;
+    max-height: none;
+    padding: 10px 12px 2px;
+  }
+
+  .frame {
+    height: auto;
+    width: 100%;
+    max-height: 56vh;
+    aspect-ratio: 2 / 3;
+  }
+
+  .viewer-empty {
+    gap: 10px;
+    padding: 14px;
+  }
+
+  .viewer-empty .empty-art {
+    width: 96px;
+    height: 96px;
+  }
+
+  .viewer-empty p {
+    max-width: 28ch;
+  }
+
+  /* 批次面板在手机上不该再限高，滚动交给整页 */
+  .batch-body {
+    max-height: none;
+  }
+
+  /* — 弹窗 / 浮层不越界 — */
+  .modal {
+    width: min(620px, calc(100vw - 20px));
+    max-height: calc(100dvh - 32px);
+    padding: 16px;
+  }
+
+  .modal .actions {
+    justify-content: space-between;
+  }
+
+  .modal .actions .btn {
+    flex: 1 1 auto;
+  }
+
+  /* 悬浮的 ⓘ 浮层在窄屏铺开一点，别两行就截断 */
+  .help-pop {
+    max-width: calc(100vw - 16px);
+  }
+}
+
+/* 支持 dvh 的浏览器用真实可视高度，避免手机上 100vh 被地址栏吃掉 */
+@supports (height: 100dvh) {
+  @media (max-width: 1040px) {
+    #app {
+      min-height: 100dvh;
+    }
+  }
+}
+

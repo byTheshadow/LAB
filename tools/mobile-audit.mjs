@@ -2,17 +2,22 @@
 /**
  * 移动端布局审计（§9.3 / §9.4 的自动化版本）。
  *
- * 为什么不用 `chrome --screenshot`：截图只能"看"，说不出是哪个元素把页面撑破了，
- * 也拿不到 JS 报错。这里用 CDP 精确设设备尺寸，再把布局测量与截图一次拿回来。
+ * 为什么不用 `chrome --screenshot`：
+ *   1. 截图说不出是哪个元素把页面撑破了，也拿不到 JS 报错；
+ *   2. `--virtual-time-budget` 会把 IndexedDB 的异步饿死 —— 本应用 boot() 里
+ *      `await openDb()` 永远不返回，`renderAll()` 就不会执行，截出来是空面板。
+ *      所以这里用**真实时间**跑，并且显式等「页面真的有内容」再测量。
  *
  * 用法：
  *   1) 先起一个带调试端口的 Chrome（沙箱里需要完整权限，见启动包 §9.4）：
- *        Start-Process chrome '--headless=new','--disable-gpu',
- *          '--remote-debugging-port=9222','--user-data-dir=F:\tmp\cdp','about:blank'
- *   2) node tools/mobile-audit.mjs [--url http://127.0.0.1:8787/] [--port 9222]
- *                                  [--widths 390,768] [--out _shots_mobile]
+ *        Start-Process chrome '--headless=new','--disable-gpu','--no-first-run',
+ *          '--remote-debugging-port=9222','--user-data-dir=<临时目录>','about:blank'
+ *   2) node tools/mobile-audit.mjs [--url ...] [--port 9222] [--widths 360,390,768] [--out _shots_mobile]
  *
- * 退出码：有横向溢出 / JS 报错时为 1，方便 CI 或手工脚本判断。
+ * 连的是 **browser 目标**（/json/version），自己 Target.createTarget + 扁平会话，
+ * 因为新版本 Chrome 的 /json/list 可能是空的。
+ *
+ * 退出码：有横向溢出 / JS 报错 / 页面没内容时为 1。
  */
 
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -26,13 +31,17 @@ function arg(name, fallback) {
 
 const url = arg('url', 'http://127.0.0.1:8787/');
 const port = arg('port', '9222');
-const widths = arg('widths', '360,390,768').split(',').map((n) => Number(n.trim())).filter(Boolean);
+const widths = arg('widths', '360,390,768')
+  .split(',')
+  .map((n) => Number(n.trim()))
+  .filter(Boolean);
 const outDir = arg('out', '_shots_mobile');
+const verbose = args.includes('--verbose');
+const waitMs = Number(arg('wait', '20000'));
 
 const PROBE = String.raw`(() => {
   const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const short = (value, n = 48) => {
+  const short = (value, n = 40) => {
     const text = String(value ?? '').replace(/\s+/g, ' ').trim();
     return text.length > n ? text.slice(0, n) + '…' : text;
   };
@@ -46,9 +55,8 @@ const PROBE = String.raw`(() => {
     }
     return parts.join('>');
   };
-  const all = [...document.querySelectorAll('body *')];
   const overflowing = [];
-  for (const el of all) {
+  for (const el of document.querySelectorAll('body *')) {
     const style = getComputedStyle(el);
     if (style.display === 'none' || style.visibility === 'hidden') continue;
     const r = el.getBoundingClientRect();
@@ -64,8 +72,8 @@ const PROBE = String.raw`(() => {
       if (overflowing.length >= 12) break;
     }
   }
-  const interactive = 'button, a[href], input, select, textarea, [role="button"], [tabindex="0"]';
   const smallTargets = [];
+  const interactive = 'button, a[href], input, select, textarea, [role="button"], [tabindex="0"]';
   for (const el of document.querySelectorAll(interactive)) {
     const style = getComputedStyle(el);
     if (style.display === 'none' || style.visibility === 'hidden') continue;
@@ -82,20 +90,20 @@ const PROBE = String.raw`(() => {
     }
     if (smallTargets.length >= 14) break;
   }
-  const panels = [...document.querySelectorAll('.panel, .batch-panel, .center-panel, .params-panel')].map((el) => ({
-    sel: path(el),
-    w: Math.round(el.getBoundingClientRect().width),
-    h: Math.round(el.getBoundingClientRect().height),
-  }));
+  const app = document.getElementById('app');
   return {
-    viewport: { w: vw, h: vh },
+    viewport: { w: vw, h: window.innerHeight },
     doc: { scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight },
-    bodyChildren: document.body.children.length,
     textLength: document.body.innerText.trim().length,
+    app: app ? { kids: app.children.length, textLen: app.innerText.trim().length } : null,
+    stageKids: [...document.querySelectorAll('.stage > *')].map((el) => ({
+      cls: String(el.className || '').split(/\s+/).slice(0, 2).join('.'),
+      h: Math.round(el.getBoundingClientRect().height),
+      text: short(el.innerText),
+    })),
     hasHOverflow: document.documentElement.scrollWidth > vw + 1,
     overflowing,
     smallTargets,
-    panels,
   };
 })()`;
 
@@ -104,100 +112,118 @@ function connect(wsUrl) {
     const ws = new WebSocket(wsUrl);
     const pending = new Map();
     let seq = 0;
-    ws.onopen = () =>
-      resolve({
-        send(method, params = {}) {
-          seq += 1;
-          const id = seq;
-          ws.send(JSON.stringify({ id, method, params }));
-          return new Promise((res, rej) => pending.set(id, { res, rej }));
-        },
-        onEvent(handler) {
-          ws.addEventListener('message', (event) => {
-            const msg = JSON.parse(event.data);
-            if (msg.method) handler(msg);
-          });
-        },
-        close: () => ws.close(),
-      });
-    ws.onerror = (error) => reject(new Error(`连接 CDP 失败：${error?.message ?? error}`));
+    const listeners = [];
+
     ws.onmessage = (event) => {
       const msg = JSON.parse(event.data);
+      if (msg.method) for (const fn of listeners) fn(msg);
       const slot = pending.get(msg.id);
       if (!slot) return;
       pending.delete(msg.id);
-      if (msg.error) slot.rej(new Error(msg.error.message));
+      if (msg.error) slot.rej(new Error(`${msg.error.message} (${slot.method})`));
       else slot.res(msg.result);
     };
+    ws.onerror = () => reject(new Error('WebSocket 连接失败'));
+    ws.onopen = () =>
+      resolve({
+        send(method, params = {}, sessionId) {
+          seq += 1;
+          const id = seq;
+          ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+          return new Promise((res, rej) => pending.set(id, { res, rej, method }));
+        },
+        onEvent(fn) {
+          listeners.push(fn);
+        },
+        close: () => ws.close(),
+      });
   });
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
-  const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  const page = list.find((item) => item.type === 'page');
-  if (!page) throw new Error('没有可用的 page target，Chrome 起来了吗？');
+  const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  const client = await connect(version.webSocketDebuggerUrl);
 
-  const client = await connect(page.webSocketDebuggerUrl);
+  const created = await client.send('Target.createTarget', { url: 'about:blank' });
+  const attached = await client.send('Target.attachToTarget', { targetId: created.targetId, flatten: true });
+  const session = attached.sessionId;
+
   const errors = [];
   client.onEvent((msg) => {
+    if (msg.sessionId !== session) return;
     if (msg.method === 'Runtime.exceptionThrown') {
-      errors.push(msg.params?.exceptionDetails?.exception?.description ?? '未知异常');
+      errors.push(String(msg.params?.exceptionDetails?.exception?.description ?? '未知异常').split('\n')[0]);
     }
     if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
       errors.push(msg.params.args.map((a) => a.value ?? a.description ?? '').join(' '));
     }
   });
 
-  await client.send('Page.enable');
-  await client.send('Runtime.enable');
+  await client.send('Page.enable', {}, session);
+  await client.send('Runtime.enable', {}, session);
   await mkdir(outDir, { recursive: true });
 
   const report = [];
   for (const width of widths) {
     errors.length = 0;
-    if (args.includes('--verbose')) console.log(`[${width}] 设置设备尺寸…`);
-    await client.send('Emulation.setDeviceMetricsOverride', {
-      width,
-      height: 844,
-      deviceScaleFactor: 2,
-      mobile: true,
-    });
-    await client.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    if (args.includes('--verbose')) console.log(`[${width}] 导航 ${url} …`);
-    await client.send('Page.navigate', { url });
-    await sleep(2200);
+    await client.send(
+      'Emulation.setDeviceMetricsOverride',
+      { width, height: 844, deviceScaleFactor: 2, mobile: true },
+      session,
+    );
+    await client.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, session);
+    if (verbose) console.log(`[${width}] 导航…`);
+    await client.send('Page.navigate', { url }, session);
 
-    if (args.includes('--verbose')) console.log(`[${width}] 测量布局…`);
-    const probe = await client.send('Runtime.evaluate', {
-      expression: PROBE,
-      returnByValue: true,
-      awaitPromise: true,
-    });
-    if (args.includes('--verbose')) console.log(`[${width}] 截图…`);
-    const shot = await client.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
+    // 真实时间等「页面有内容」：本案 boot() 要等 IndexedDB，不能靠定时猜。
+    const deadline = Date.now() + waitMs;
+    let ready = false;
+    while (Date.now() < deadline) {
+      await sleep(500);
+      const probe = await client.send(
+        'Runtime.evaluate',
+        { expression: `document.body.innerText.trim().length > 0 && !!document.querySelector('.stage')`, returnByValue: true },
+        session,
+      );
+      if (probe.result?.value === true) {
+        ready = true;
+        break;
+      }
+    }
+    if (verbose) console.log(`[${width}] 就绪=${ready}`);
+
+    const probe = await client.send('Runtime.evaluate', { expression: PROBE, returnByValue: true }, session);
+    const shot = await client.send('Page.captureScreenshot', { format: 'png' }, session);
     const file = join(outDir, `m${width}.png`);
     await writeFile(file, Buffer.from(shot.data, 'base64'));
 
-    report.push({ width, file, ...(probe.result?.value ?? {}), jsErrors: [...errors] });
+    report.push({ width, ready, file, ...(probe.result?.value ?? {}), jsErrors: [...errors] });
   }
 
   client.close();
 
   let failed = false;
   for (const item of report) {
-    const vp = item.viewport ?? { w: item.width, h: 844 };
-    console.log(`\n=== ${item.width}px（viewport ${vp.w}×${vp.h}）→ ${item.file} ===`);
-    console.log(`正文长度 ${item.textLength} · body 子节点 ${item.bodyChildren}`);
+    const vw = item.viewport?.w ?? item.width;
+    console.log(`\n=== ${item.width}px → ${item.file} ===`);
+    if (!item.ready) {
+      failed = true;
+      console.log('✗ 等了很久页面仍然没有内容（boot 没跑完）');
+    }
+    console.log(`正文 ${item.textLength} 字 · #app 文本 ${item.app?.textLen ?? '?'} 字`);
+    for (const kid of item.stageKids ?? []) {
+      console.log(`   舞台子项 ${kid.cls || '(无 class)'} 高 ${kid.h}px  "${kid.text}"`);
+    }
     if (item.jsErrors?.length) {
       failed = true;
       console.log(`✗ JS 报错 ${item.jsErrors.length} 条：`);
-      for (const line of item.jsErrors.slice(0, 5)) console.log(`   ${line.split('\n')[0]}`);
+      for (const line of item.jsErrors.slice(0, 5)) console.log(`   ${line}`);
     }
     if (item.hasHOverflow) {
       failed = true;
-      console.log(`✗ 横向溢出：scrollWidth ${item.doc?.scrollWidth} > ${vp.w}`);
+      console.log(`✗ 横向溢出：scrollWidth ${item.doc?.scrollWidth} > ${vw}`);
       for (const el of item.overflowing) {
         console.log(`   ${el.sel}  left=${el.left} right=${el.right} w=${el.width}  "${el.text}"`);
       }
@@ -206,12 +232,7 @@ async function main() {
     }
     if (item.smallTargets?.length) {
       console.log(`! 小于 40×40 的可点元素 ${item.smallTargets.length} 个（前 6）：`);
-      for (const el of item.smallTargets.slice(0, 6)) {
-        console.log(`   ${el.sel}  ${el.w}×${el.h}  "${el.label}"`);
-      }
-    }
-    if (item.panels?.length) {
-      console.log(`面板宽度：${item.panels.map((p) => `${p.sel.split('>').pop()}=${p.w}`).join(' · ')}`);
+      for (const el of item.smallTargets.slice(0, 6)) console.log(`   ${el.sel}  ${el.w}×${el.h}  "${el.label}"`);
     }
   }
   console.log('');
