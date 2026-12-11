@@ -338,6 +338,12 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
         ),
         h('button', { class: 'btn', type: 'button', onclick: close }, '关闭'),
       ),
+      // 这一行是给「查元数据」用的：页面上的图永远是原图，导出的才是清洁副本。
+      h(
+        'div',
+        { class: 'hint' },
+        '导出的是新文件 nai-<seed>_clean.png（深度清洁是 _deepclean.png）。要核对元数据，请把下载下来的文件拖进「查 PNG」或第三方工具——页面上这张大图仍然是原图，本来就带元数据。',
+      ),
       stealthNote,
     );
     overlay.appendChild(panel);
