@@ -233,10 +233,9 @@ async function switchBatch(id) {
   }
   state.batch = batch;
   state.tasks = tasks;
-  // 换批次 = 换上下文：不沿用上一批的钉住状态，也不假装有选中项。
-  state.selectedResultId = null;
-  state.viewerFollow = 'auto';
+  // 换批次 = 换上下文：不沿用上一批的钉住状态；查看器落回 auto 与该批第一组的最新一张。
   state.selectedGroupId = batch.groups[0]?.id ?? null;
+  applyViewer({ type: 'select-group', results: state.results, groupId: state.selectedGroupId });
   clearPreview();
   engine.load(batch, tasks);
   state.engineState = engine.getState();
@@ -559,10 +558,10 @@ async function newBatch() {
   const draft = createDraft();
   state.batch = draft;
   state.tasks = [];
-  state.selectedResultId = null;
-  state.viewerFollow = 'auto';
   state.selectedGroupId = draft.groups[0]?.id ?? null;
   state.rightTab = 'group';
+  // 新草稿组还没有任何结果：查看器回到空态，并保持 auto 等待新图。
+  applyViewer({ type: 'select-group', results: state.results, groupId: state.selectedGroupId });
   clearPreview();
   engine.load(draft, []);
   state.engineState = engine.getState();
@@ -681,13 +680,28 @@ async function cloneResult(resultId, mode = 'replay') {
   );
 }
 
-function selectGroup(id) {
-  if (!state.batch) return;
+/**
+ * 选中一组：右栏切到「本组」，查看器跟着显示**这一组最新的一张**（问题 1）。
+ *
+ * 之前 `selectGroup()` 只改 `selectedGroupId`，从不碰 `selectedResultId`，
+ * 所以点 A / B / C 查看器都不动。现在「哪组被选中」与「查看器显示哪张」由
+ * `applyViewer({ type: 'select-group' })` 一处决定；组里还没跑过就是 null
+ * （查看器落回空态或实时预览，见 results.js 的 frameMode 优先级）。
+ * 注意必须补 `resultsView.render()`：只改 state 不重画，画面照样不动。
+ */
+function focusGroup(id) {
   state.selectedGroupId = id;
   state.rightTab = 'group';
+  applyViewer({ type: 'select-group', results: state.results, groupId: id });
+}
+
+function selectGroup(id) {
+  if (!state.batch) return;
+  focusGroup(id);
   if (state.view !== 'workbench') setView('workbench');
   batchView.render();
   paramsView.render();
+  resultsView.render();
 }
 
 function setRightTab(tab) {
@@ -704,11 +718,11 @@ function addGroup() {
   if (state.batch.groups.length >= LIMITS.maxGroups) return;
   const group = createGroup();
   state.batch.groups.push(group);
-  state.selectedGroupId = group.id;
-  state.rightTab = 'group';
+  focusGroup(group.id);
   schedulePersist();
   batchView.render();
   paramsView.render();
+  resultsView.render();
 }
 
 function removeGroup(id) {
@@ -730,7 +744,8 @@ function removeGroup(id) {
     if (!ok) return;
     state.batch.groups = state.batch.groups.filter((item) => item.id !== id);
     if (state.selectedGroupId === id) {
-      state.selectedGroupId = state.batch.groups[0]?.id ?? null;
+      focusGroup(state.batch.groups[0]?.id ?? null);
+      resultsView.render();
     }
     schedulePersist();
     batchView.render();
@@ -803,8 +818,8 @@ function insertArtist(artist) {
   const index = batch.groups.indexOf(group);
   group.artistMode = 'manual';
   group.artistText = artist.text ?? artist.name ?? '';
-  state.selectedGroupId = group.id;
-  state.rightTab = 'group';
+  focusGroup(group.id);
+  resultsView.render();
   schedulePersist();
   setView('workbench');
   batchView.render();
