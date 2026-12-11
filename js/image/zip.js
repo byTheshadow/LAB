@@ -16,25 +16,10 @@ const END_OF_CENTRAL = 0x06054b50;
 const UTF8_FLAG = 0x0800;
 const VERSION = 20; // 2.0：够 store 用
 
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i += 1) {
-    let c = i;
-    for (let k = 0; k < 8; k += 1) {
-      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    table[i] = c >>> 0;
-  }
-  return table;
-})();
+// CRC32 只有一份实现（./crc32.js）；这里重新导出，避免调用方改 import。
+import { crc32 } from './crc32.js';
 
-export function crc32(bytes) {
-  let crc = 0xffffffff;
-  for (let i = 0; i < bytes.length; i += 1) {
-    crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
+export { crc32 };
 
 function dosDateTime(date) {
   const year = Math.max(1980, date.getFullYear());

@@ -8,6 +8,7 @@
 import { h, clear, icon, ICONS, formatDate, formatBytes } from './dom.js';
 import { brandEmptyArt, openModal, toast } from './shell.js';
 import { cleanPngBlob, cleanFileName } from '../image/png-clean.js';
+import { deepCleanFileName, deepCleanPngBlob } from '../image/png-deep-clean.js';
 import { STEALTH_MARKER, detectStealthPngComp } from '../image/png-alpha.js';
 import { openBatchDownload } from './batch-download.js';
 import { openPngViewer } from './png-viewer.js';
@@ -88,6 +89,26 @@ async function downloadCleanCopy(result) {
     toast(`已导出 ${name}（原图与记录未改动）`);
   } catch (error) {
     toast(error?.message ?? '导出清洁副本失败');
+  }
+}
+
+/**
+ * 深度清洁导出（§3.4 第 7 项）：去文本块 + 清 alpha LSB。
+ * 和「清洁副本」分开：这一步**有损**（alpha 最多差 1/255），所以是独立按钮、独立文件名。
+ */
+async function downloadDeepCleanCopy(result) {
+  try {
+    const clean = await deepCleanPngBlob(result?.blob);
+    const name = deepCleanFileName(result);
+    const url = URL.createObjectURL(clean);
+    const link = h('a', { href: url, download: name });
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast(`已导出 ${name}（文本块已去、alpha 最低位已清；原图与记录未改动）`);
+  } catch (error) {
+    toast(error?.message ?? '深度清洁失败');
   }
 }
 
@@ -226,6 +247,18 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
             },
           },
           '导出清洁副本',
+        ),
+        h(
+          'button',
+          {
+            class: 'btn ghost small',
+            type: 'button',
+            title: '在「去文本块」之外再清掉 alpha 最低位里的 stealth 水印；有损（alpha 最多差 1/255），原图与记录不变',
+            onclick: () => {
+              void downloadDeepCleanCopy(result);
+            },
+          },
+          '深度清洁',
         ),
         h(
           'button',

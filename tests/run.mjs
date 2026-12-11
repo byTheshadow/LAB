@@ -23,6 +23,7 @@ import './multi-sample.test.mjs';
 import './model-mode.test.mjs';
 import './png-meta.test.mjs';
 import './png-alpha.test.mjs';
+import './png-deep-clean.test.mjs';
 import './zip.test.mjs';
 import './cfg-rescale.test.mjs';
 import './prompt-highlight.test.mjs';
