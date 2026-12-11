@@ -177,6 +177,7 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
       ['尺寸', `${result.width ?? '?'} × ${result.height ?? '?'}`],
       ['质量 / UC', `${result.qualityPresetId ?? '—'} / ${result.ucPresetId ?? '—'}`],
       ['画师串', result.artistText || '（无）'],
+      ['全局正向词', result.promptPrefix || '（无）'],
       ['来源', artistSourceLabel(result.artistSource)],
       ['生成时间', formatDate(result.createdAt)],
       ['文件', `${result.mime ?? '—'} · ${formatBytes(result.size ?? result.blob?.size ?? 0)}`],

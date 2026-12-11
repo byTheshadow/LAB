@@ -505,6 +505,12 @@ export function defaultSharedFor(modelId) {
     modelMode: 'anime',
     /** Prompt Guidance Rescale，官方范围 0–1，默认 0（关）。 */
     cfgRescale: 0,
+    /**
+     * 全局正向词：所有组共用，拼在**画师串之前、本组 prompt 之前**
+     * （顺序：fur dataset → 全局正向词 → 画师串 → 组 prompt → 透明词 → 质量词）。
+     * 空串时请求体与没有这个字段时逐字节相同。
+     */
+    promptPrefix: '',
   };
 }
 

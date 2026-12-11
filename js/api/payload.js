@@ -25,6 +25,9 @@ import {
 /** 质量后缀插入点：官方把 `teXt:` / `Text:` 块放在最后，质量词插在它前面。 */
 const TEXT_BLOCK_RE = /\bte?xt\s*:/i;
 
+/** 官方 Furry 数据集标签的「已声明」前缀（不改大小写，只判断）。 */
+const DATASET_TAG_RE = /^(fur dataset|background dataset)/i;
+
 export class PayloadError extends Error {
   constructor(message, details = []) {
     super(message);
@@ -35,6 +38,16 @@ export class PayloadError extends Error {
 
 function joinNonEmpty(parts) {
   return parts.map((p) => (typeof p === 'string' ? p.trim() : '')).filter(Boolean).join(', ');
+}
+
+/**
+ * 全局正向词归一化：去掉首尾空白与**首尾逗号**。
+ * 用户在 textarea 里按逗号结尾很常见，不去掉就会拼出 `全局词,, 画师串` 这种双逗号。
+ * 只动首尾，不动中间（中间是用户自己的写法）。
+ */
+export function normalizePromptPrefix(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text.replace(/^,+\s*/, '').replace(/[\s,]+$/, '');
 }
 
 /**
@@ -56,12 +69,38 @@ export function appendQualitySuffix(prompt, suffix) {
   return head ? `${head}, ${tailText}, ${tail}` : `${tailText}, ${tail}`;
 }
 
-/** 正向：画师串前缀 + 正文，再拼质量后缀（与透明背景）。 */
-export function composePositiveText({ model, artistText, prompt, qualityPresetId, transparent, modelMode }) {
+/**
+ * 正向：全局正向词 → 画师串 → 正文，再拼质量后缀（与透明背景）。
+ *
+ * 拼装顺序（2026-12-11 用户拍板：全局词放**最前面**）：
+ *   `[fur dataset, ][全局正向词, ][画师串, ]组 prompt[, transparent background], 质量后缀`
+ * 理由：全局词是「所有组共用的内容」，比单组画师串更先；Furry 的 dataset 标签由官方
+ * 规定必须最前，所以仍在全局词之前。
+ *
+ * 空全局词 = 没有这个字段：`joinNonEmpty()` 会把它滤掉，请求体与加这个功能之前逐字节相同。
+ */
+export function composePositiveText({
+  model,
+  promptPrefix,
+  artistText,
+  prompt,
+  qualityPresetId,
+  transparent,
+  modelMode,
+}) {
+  const prefix = normalizePromptPrefix(promptPrefix);
   const artist = typeof artistText === 'string' ? artistText.trim() : '';
   const body = typeof prompt === 'string' ? prompt.trim() : '';
-  // Furry 模式的数据集标签在最前面（画师串之前），质量词仍在最后。
-  const base = applyModelModeTag(joinNonEmpty([artist, body]), model, modelMode);
+  const parts = [prefix, artist, body];
+  // Furry 模式的数据集标签在最前面（全局词与画师串之前），质量词仍在最后。
+  //
+  // 不重复加的判断：官方是「整条正向以 dataset 标签开头就不加」。我们多了全局词这一段，
+  // 如果只看拼好的整条，用户把 `fur dataset` 写在**本组 prompt** 开头（他自己声明过了）
+  // 也会被前置一个重复标签。所以任一段开头写了 dataset 标签就视为已声明。
+  // 全局词为空时行为与加这个功能之前一致（那一段是空串，判断落在原来的位置）。
+  const declaredDataset = parts.some((part) => DATASET_TAG_RE.test(part));
+  const joined = joinNonEmpty(parts);
+  const base = declaredDataset ? joined : applyModelModeTag(joined, model, modelMode);
   let suffix = qualityPresetId === 'none' ? '' : QUALITY_SUFFIX[model.family]?.[qualityPresetId] ?? '';
   if (transparent && model.transparency) {
     suffix = suffix ? `transparent background, ${suffix}` : 'transparent background';
@@ -82,7 +121,7 @@ export function applyModelModeTag(text, model, modelMode) {
   const mode = modelMode === 'furry' ? 'furry' : 'anime';
   if (mode !== 'furry' || !model?.hasFurryMode) return text;
   const raw = typeof text === 'string' ? text : '';
-  if (/^(fur dataset|background dataset)/i.test(raw)) return raw;
+  if (DATASET_TAG_RE.test(raw)) return raw;
   return raw ? `${FURRY_DATASET_TAG}, ${raw}` : FURRY_DATASET_TAG;
 }
 
@@ -243,6 +282,7 @@ export function buildRequest({ batch, group, task, lib = {} }) {
 
   const positive = composePositiveText({
     model,
+    promptPrefix: shared.promptPrefix,
     artistText,
     prompt: group?.prompt ?? '',
     qualityPresetId,
@@ -250,7 +290,7 @@ export function buildRequest({ batch, group, task, lib = {} }) {
     modelMode: shared.modelMode ?? 'anime',
   });
   if (positive.length > LIMITS.maxInputChars) {
-    throw new PayloadError(`正向 prompt 超过 ${LIMITS.maxInputChars} 字符`);
+    throw new PayloadError(`正向 prompt 超过 ${LIMITS.maxInputChars} 字符（含全局正向词与质量词）`);
   }
 
   const negative = composeNegativeText({

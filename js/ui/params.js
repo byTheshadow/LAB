@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 工作台右栏：本组编辑 + 共用参数。
  *
  * 视觉上是参考稿的“提示词与参数”栏，产品上保留我们的真实模型：
@@ -24,7 +24,7 @@ import {
   EFFORT_LABELS,
   EFFORT_TOOLTIP,
 } from '../config/models.js';
-import { validateShared, sharedWarnings } from '../api/payload.js';
+import { validateShared, sharedWarnings, composePositiveText } from '../api/payload.js';
 import { billingHint } from '../config/billing.js';
 import { artistPool, samplesPerRequest, countImages } from '../queue/plan.js';
 import { createArtistAnalysis } from './artist-analysis.js';
@@ -114,7 +114,7 @@ export function createParamsView(app) {
       'textarea',
       {
         rows: 5,
-        placeholder: '正向 prompt。画师串会作为前缀，质量词自动追加。',
+        placeholder: '正向 prompt。全局词与画师串会作为前缀，质量词自动追加。',
         oninput: (event) => {
           group.prompt = event.target.value;
           promptHighlight.render();
@@ -575,6 +575,47 @@ export function createParamsView(app) {
         ),
       );
     }
+
+    // 全局正向词（所有组共用）：拼在画师串之前、本组 prompt 之前。
+    // 输入时不整块重画（会丢焦点与光标），只同步下面那行「实际拼装顺序」预览；
+    // 预览直接复用请求构造里的 composePositiveText，不手抄拼装规则，避免与真实请求漂移。
+    const prefixPreview = h('div', { class: 'hint' });
+    function syncPrefixPreview() {
+      const composed = composePositiveText({
+        model,
+        promptPrefix: shared.promptPrefix,
+        artistText: '<画师串>',
+        prompt: '<本组 prompt>',
+        qualityPresetId: shared.qualityPresetId,
+        transparent: Boolean(shared.transparent) && model.transparency,
+        modelMode: shared.modelMode ?? 'anime',
+      });
+      prefixPreview.textContent = `实际拼装顺序：${composed || '（空）'}`;
+    }
+    const prefixInput = h(
+      'textarea',
+      {
+        rows: 2,
+        placeholder: '所有组共用的正向词（留空 = 不拼）。例如常用画风 / 通用质量描述。',
+        'aria-label': '全局正向词（所有组共用）',
+        oninput: (event) => {
+          shared.promptPrefix = event.target.value;
+          syncPrefixPreview();
+          app.actions.scheduleDraftSave();
+        },
+      },
+      typeof shared.promptPrefix === 'string' ? shared.promptPrefix : '',
+    );
+    syncPrefixPreview();
+    wrapper.appendChild(
+      h(
+        'div',
+        { class: 'field' },
+        fieldLabel('全局正向词（所有组共用）', HELP.promptPrefix),
+        prefixInput,
+        prefixPreview,
+      ),
+    );
 
     // 一次请求要几张（1–4）：官方 n_samples。费用只给资格提示，不写数字。
     const samples = samplesPerRequest(shared);

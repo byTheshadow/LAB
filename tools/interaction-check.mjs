@@ -1,0 +1,452 @@
+#!/usr/bin/env node
+/**
+ * 交互回归检查（2026-12-11 任务单的三项修复，浏览器自动复核）。
+ *
+ * 为什么要有这个工具：这三项都是「操作期待 ≠ 实际行为」，单元测试只能证明纯函数
+ * （选中状态机 / 拼装顺序），**证明不了「点了一下真的换图」**。这里用真实 Chrome + 真 DOM
+ * 点真按钮，跑 mock 服务出图，然后读 `window.__nai.state` 与页面元素对账。
+ *
+ * 用法：
+ *   1) node tools/serve.mjs                                   # 静态 + mock，8787
+ *   2) chrome --headless=new --disable-gpu --no-first-run `
+ *        --remote-debugging-port=9222 --user-data-dir=<临时目录> about:blank
+ *   3) node tools/interaction-check.mjs [--port 9222] [--url http://127.0.0.1:8787/] [--verbose]
+ *
+ * 实现注意（踩过的坑）：
+ *   - 本机 headless 里一次 CDP 往返很慢（软件光栅 + backdrop-filter），所以**刻意把断言批量
+ *     塞进很少的几次 Runtime.evaluate**，返回对象在 Node 侧逐条判；不要一句一个 evaluate。
+ *   - 不要用 Storage.clearDataForOrigin 清 IndexedDB：应用一直持有连接，这个命令会卡住。
+ *     改成让应用自己 `actions.deleteResult()` 删干净，再 `actions.newBatch()`。
+ *   - 会改写同源的 localStorage 设置（基地址=本机 mock、Key=pst-test、自动队列已确认），
+ *     所以**不要指向真实账号的页面**。
+ *
+ * 退出码：任一断言失败 / 页面有 JS 报错 = 1；连不上 CDP = 2。
+ */
+
+import { mkdir, writeFile } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const args = process.argv.slice(2);
+function arg(name, fallback) {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
+}
+
+const url = arg('url', 'http://127.0.0.1:8787/');
+const port = arg('port', '9222');
+const origin = new URL(url).origin;
+const verbose = args.includes('--verbose');
+const runTimeout = Number(arg('timeout', '240000'));
+const shotDir = arg('shots', 'shots');
+
+let failed = 0;
+const lines = [];
+function check(name, ok, detail = '') {
+  if (!ok) failed += 1;
+  const line = `${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`;
+  lines.push(line);
+  console.log(line);
+}
+function eq(name, actual, expected) {
+  const ok = JSON.stringify(actual) === JSON.stringify(expected);
+  check(name, ok, ok ? '' : `实际 ${JSON.stringify(actual)} / 期望 ${JSON.stringify(expected)}`);
+  return ok;
+}
+function log(message) {
+  if (verbose) console.log(`  · ${message}`);
+}
+
+/* ---------------- 最小 CDP 客户端（同 tools/mobile-audit.mjs） ---------------- */
+
+function connect(wsUrl) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    const pending = new Map();
+    let seq = 0;
+    const listeners = [];
+
+    ws.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.method) for (const fn of listeners) fn(msg);
+      const slot = pending.get(msg.id);
+      if (!slot) return;
+      pending.delete(msg.id);
+      if (msg.error) slot.rej(new Error(`${msg.error.message} (${slot.method})`));
+      else slot.res(msg.result);
+    };
+    ws.onerror = () => reject(new Error('WebSocket 连接失败'));
+    ws.onopen = () =>
+      resolve({
+        send(method, params = {}, sessionId) {
+          seq += 1;
+          const id = seq;
+          ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+          return new Promise((res, rej) => pending.set(id, { res, rej, method }));
+        },
+        onEvent(fn) {
+          listeners.push(fn);
+        },
+        close: () => ws.close(),
+      });
+  });
+}
+
+/* ---------------- 主流程 ---------------- */
+
+async function main() {
+  const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  const client = await connect(version.webSocketDebuggerUrl);
+
+  // 每次检查用**独立的浏览器上下文**：IndexedDB / localStorage 都是干净的。
+  // 复用同一个 profile 反复跑会踩到上一次残留的连接 —— 本机 headless 下 openDb() 会一直不返回，
+  // 表现就是「页面只有壳、state.batch 永远是 null」。
+  let contextId = null;
+  try {
+    const context = await client.send('Target.createBrowserContext', { disposeOnDetach: false });
+    contextId = context.browserContextId;
+    log(`独立浏览器上下文 ${contextId}`);
+  } catch (error) {
+    log(`createBrowserContext 不可用（${error.message}），退回默认上下文`);
+  }
+
+  const created = await client.send('Target.createTarget', {
+    url: 'about:blank',
+    ...(contextId ? { browserContextId: contextId } : {}),
+  });
+  const attached = await client.send('Target.attachToTarget', { targetId: created.targetId, flatten: true });
+  const session = attached.sessionId;
+
+  const jsErrors = [];
+  client.onEvent((msg) => {
+    if (msg.sessionId !== session) return;
+    if (msg.method === 'Runtime.exceptionThrown') {
+      jsErrors.push(String(msg.params?.exceptionDetails?.exception?.description ?? '未知异常').split('\n')[0]);
+    }
+    if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+      jsErrors.push(msg.params.args.map((a) => a.value ?? a.description ?? '').join(' '));
+    }
+  });
+
+  await client.send('Page.enable', {}, session);
+  await client.send('Runtime.enable', {}, session);
+  // 桌面三列视口：既贴近真实使用，也让截图能同时看到左栏组行、中间查看器、右栏参数。
+  await client.send(
+    'Emulation.setDeviceMetricsOverride',
+    { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false },
+    session,
+  );
+  // 软件光栅下动效会让每次往返都变慢；本检查不验证动效，按「减少动效」跑。
+  await client.send(
+    'Emulation.setEmulatedMedia',
+    { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] },
+    session,
+  );
+
+  async function evaluate(expression, { awaitPromise = false } = {}) {
+    const result = await client.send(
+      'Runtime.evaluate',
+      { expression, returnByValue: true, awaitPromise, userGesture: true },
+      session,
+    );
+    if (result.exceptionDetails) {
+      const message = result.exceptionDetails.exception?.description ?? result.exceptionDetails.text;
+      throw new Error(`页面执行失败：${message}\n表达式前 200 字：${expression.trim().slice(0, 200)}`);
+    }
+    return result.result?.value;
+  }
+
+  async function waitFor(expression, { timeout = runTimeout, label = expression, interval = 1000, diagnostics = null } = {}) {
+    const deadline = Date.now() + timeout;
+    const started = Date.now();
+    while (Date.now() < deadline) {
+      if ((await evaluate(expression)) === true) return true;
+      if (verbose) log(`等待「${label}」… 已 ${Math.round((Date.now() - started) / 1000)}s`);
+      await sleep(interval);
+    }
+    let extra = '';
+    if (diagnostics) {
+      try {
+        extra = `\n诊断：${JSON.stringify(await evaluate(diagnostics))}`;
+      } catch (error) {
+        extra = `\n诊断读取失败：${error.message}`;
+      }
+    }
+    throw new Error(`等待超时：${label}${extra}`);
+  }
+
+  /** 跑批等待 + 超时诊断（引擎状态 / 任务错误 / 底栏按钮）。 */
+  const RUN_DIAGNOSTICS = `(() => {
+    const s = window.__nai.state;
+    const btn = document.querySelector('.params-foot .btn.pri');
+    return {
+      batchStatus: s.batch?.status,
+      running: s.engineRunning,
+      results: s.results.length,
+      notice: s.notice?.text ?? null,
+      tasks: (s.tasks ?? []).map((t) => ({ status: t.status, error: t.error?.message ?? null })),
+      foot: btn ? { text: btn.textContent.trim(), disabled: btn.disabled } : null,
+      modal: Boolean(document.querySelector('.modal-backdrop')),
+    };
+  })()`;
+
+  async function shot(name) {
+    await mkdir(shotDir, { recursive: true });
+    const data = await client.send('Page.captureScreenshot', { format: 'png' }, session);
+    const file = `${shotDir}/${name}.png`;
+    await writeFile(file, Buffer.from(data.data, 'base64'));
+    log(`截图 ${file}`);
+    return file;
+  }
+
+  /* ---- 0. 用「新文档注入」写 mock 设置，只导航一次 ---- */
+  //
+  // 早先的写法是「先开一次页面 → 写 localStorage → 再导航一次」，在本机 headless 上会
+  // 偶发卡在 `openDb()`：同一源连开两次页面时，上一次的 IndexedDB 连接还没释放。
+  // 改成 `Page.addScriptToEvaluateOnNewDocument`：脚本在文档开始前就跑，第一次加载就带着
+  // mock 设置，只有一次导航，也就没有「旧连接挡新连接」的窗口。
+  await client.send(
+    'Page.addScriptToEvaluateOnNewDocument',
+    {
+      source: `
+        try {
+          localStorage.setItem('nai-studio:settings:v1', JSON.stringify({
+            apiBaseUrl: ${JSON.stringify(origin)}, proxyUrl: '', rememberKey: true,
+            intervalPref: 'fixed', intervalSec: 1,
+          }));
+          localStorage.setItem('nai-studio:token', 'pst-test');
+          localStorage.setItem('nai-studio:auto-queue-confirmed:v1', '1');
+        } catch (error) { /* 私人模式 / 存储被禁：让应用自己报错 */ }
+      `,
+    },
+    session,
+  );
+  await client.send('Page.navigate', { url }, session);
+  await waitFor(`!!window.__nai?.state?.batch && !!document.querySelector('.group-row')`, {
+    timeout: 90000,
+    label: '应用启动（等 IndexedDB 真实时间）',
+    diagnostics: `(() => ({
+      hasNai: Boolean(window.__nai),
+      hasState: Boolean(window.__nai?.state),
+      batch: window.__nai?.state?.batch ? 'yes' : 'null',
+      bodyText: document.body.innerText.trim().slice(0, 120),
+    }))()`,
+  });
+
+  /* ---- 1. 清干净：删掉旧结果 + 新草稿批次（不用 Storage.clearDataForOrigin） ---- */
+  const initial = await evaluate(
+    `(async () => {
+      const { actions, state } = window.__nai;
+      for (const result of [...state.results]) await actions.deleteResult(result.id);
+      await actions.newBatch();
+      return {
+        results: state.results.length,
+        follow: state.viewerFollow,
+        selected: state.selectedResultId,
+        groups: state.batch.groups.length,
+        model: state.batch.shared.model,
+      };
+    })()`,
+    { awaitPromise: true },
+  );
+  eq('初始：结果历史为空', initial.results, 0);
+  eq('初始：跟随模式是 auto', initial.follow, 'auto');
+  eq('初始：选中项为空', initial.selected, null);
+  eq('初始：默认模型 V5 Curated（走 mock）', initial.model, 'nai-diffusion-5-curated');
+
+  /* ---- 2. 三组各 1 张 ---- */
+  const prepared = await evaluate(`
+    (() => {
+      const { actions, state } = window.__nai;
+      while (state.batch.groups.length < 3) actions.addGroup();
+      const prompts = ['A group, red sky', 'B group, blue sea', 'C group, green field'];
+      state.batch.groups.forEach((group, i) => { group.prompt = prompts[i]; group.count = 1; });
+      state.batch.shared.intervalSec = 0.5;
+      actions.renderBatchView();
+      actions.setRightTab('group');
+      return {
+        groups: state.batch.groups.length,
+        prompts: state.batch.groups.map((g) => g.prompt),
+      };
+    })()
+  `);
+  eq('准备：3 组', prepared.groups, 3);
+
+  /* ---- 3. 跑一批（点开始按钮，走真实链路） ---- */
+  await evaluate(`document.querySelector('.params-foot .btn.pri').click(); true`);
+  await waitFor(
+    `(() => { const s = window.__nai.state; return s.batch?.status === 'done' && s.results.length >= 3 && !s.engineRunning; })()`,
+    { label: '首批 3 张跑完', diagnostics: RUN_DIAGNOSTICS },
+  );
+
+  const afterRun = await evaluate(`
+    (() => {
+      const s = window.__nai.state;
+      const img = document.querySelector('.viewer .frame img');
+      return {
+        results: s.results.map((r) => ({ id: r.id, groupId: r.groupId, promptPrefix: r.promptPrefix })),
+        groups: s.batch.groups.map((g) => g.id),
+        follow: s.viewerFollow,
+        selected: s.selectedResultId,
+        frameSrc: img ? img.getAttribute('src') : null,
+      };
+    })()
+  `);
+  eq('跑完：3 条结果', afterRun.results.length, 3);
+  eq('结果前插（results[0] 是最新一张）', afterRun.results[0].groupId, afterRun.groups[2]);
+  eq('问题 3：跑完自动停在最后一张（C 组）', afterRun.selected, afterRun.results[0].id);
+  eq('问题 3：模式仍是 auto', afterRun.follow, 'auto');
+  check(
+    '查看器里是真实图片（blob URL）',
+    Boolean(afterRun.frameSrc?.startsWith('blob:')),
+    afterRun.frameSrc ?? '无 img',
+  );
+
+  /* ---- 4. 钉住：点胶片 → 角标 + 开关文案 ---- */
+  const pinned = await evaluate(`
+    (() => {
+      document.querySelectorAll('.film')[2].click();
+      const s = window.__nai.state;
+      const badge = document.querySelector('.frame-chips .is-pinned');
+      const toggle = [...document.querySelectorAll('.tools button')]
+        .map((b) => b.textContent.trim())
+        .find((t) => t === '已钉住' || t === '跟随最新');
+      return { follow: s.viewerFollow, selected: s.selectedResultId, badge: badge?.textContent ?? '', toggle };
+    })()
+  `);
+  eq('点胶片 = 钉住那张', { follow: pinned.follow, selected: pinned.selected }, { follow: 'pinned', selected: afterRun.results[2].id });
+  eq('钉住：查看器角标写「已钉住」', pinned.badge, '已钉住');
+  eq('钉住：工具条开关显示「已钉住」', pinned.toggle, '已钉住');
+  await shot('interaction-pin');
+
+  /* ---- 5. 跟随最新开关：一键回到最新 ---- */
+  const followed = await evaluate(`
+    (() => {
+      [...document.querySelectorAll('.tools button')]
+        .find((b) => /^(已钉住|跟随最新)$/.test(b.textContent.trim()))
+        ?.click();
+      const s = window.__nai.state;
+      const toggle = [...document.querySelectorAll('.tools button')]
+        .map((b) => b.textContent.trim())
+        .find((t) => t === '已钉住' || t === '跟随最新');
+      return { follow: s.viewerFollow, selected: s.selectedResultId, toggle };
+    })()
+  `);
+  eq('开关切回 auto + 显示最新一张', { follow: followed.follow, selected: followed.selected }, { follow: 'auto', selected: afterRun.results[0].id });
+  eq('开关文案回到「跟随最新」', followed.toggle, '跟随最新');
+
+  /* ---- 6. 问题 1：点左栏组行 → 查看器换成该组的图 ---- */
+  const rowStates = await evaluate(`
+    (() => {
+      const out = [];
+      for (let i = 0; i < 3; i += 1) {
+        // 每次重新查：selectGroup 会重画左栏，旧节点会脱离文档。
+        document.querySelectorAll('.group-row')[i].click();
+        const s = window.__nai.state;
+        const img = document.querySelector('.viewer .frame img');
+        out.push({
+          groupId: s.selectedGroupId,
+          follow: s.viewerFollow,
+          selected: s.selectedResultId,
+          src: img ? img.getAttribute('src') : null,
+        });
+      }
+      return out;
+    })()
+  `);
+  const latestOf = (groupId) => afterRun.results.find((r) => r.groupId === groupId)?.id ?? null;
+  const srcs = new Set();
+  rowStates.forEach((state, index) => {
+    const letter = 'ABC'[index];
+    eq(`问题 1：点 ${letter} 组 → 选中组切换`, state.groupId, afterRun.groups[index]);
+    eq(`问题 1：点 ${letter} 组 → 显示该组最新一张`, state.selected, latestOf(afterRun.groups[index]));
+    eq(`问题 1：点 ${letter} 组后回到 auto`, state.follow, 'auto');
+    check(`问题 1：${letter} 组真的画出了图`, Boolean(state.src?.startsWith('blob:')), state.src ?? '无 img');
+    if (state.src) srcs.add(state.src);
+  });
+  eq('问题 1：三组换的是三张不同的图', srcs.size, 3);
+
+  /* ---- 7. 问题 2：全局正向词（UI 输入 → 预览 → 请求 → 落库 → 跨批次继承） ---- */
+  const prefixField = await evaluate(`
+    (() => {
+      [...document.querySelectorAll('.params-tabs button')].find((b) => b.textContent.trim() === '共用').click();
+      const ta = document.querySelector('textarea[aria-label="全局正向词（所有组共用）"]');
+      if (!ta) return null;
+      const before = { value: ta.value, preview: ta.parentElement.querySelector('.hint')?.textContent ?? '' };
+      ta.value = 'global style';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      const after = { value: ta.value, preview: ta.parentElement.querySelector('.hint')?.textContent ?? '' };
+      return { before, after, stored: window.__nai.state.batch.shared.promptPrefix };
+    })()
+  `);
+  check('共用页有「全局正向词」输入框', Boolean(prefixField), prefixField ? '' : '找不到 textarea');
+  eq('默认值：空', prefixField?.before?.value, '');
+  check(
+    '默认预览：全局词为空时不占位',
+    String(prefixField?.before?.preview ?? '').includes('实际拼装顺序：<画师串>, <本组 prompt>, very aesthetic'),
+    prefixField?.before?.preview ?? '',
+  );
+  eq('输入后写回批次', prefixField?.stored, 'global style');
+  eq(
+    '预览：全局词在最前，质量词仍在最后',
+    prefixField?.after?.preview,
+    '实际拼装顺序：global style, <画师串>, <本组 prompt>, very aesthetic, masterpiece, no text',
+  );
+  await shot('interaction-shared');
+
+  // 点右下角主按钮 = 再跑一批（新批次 + 立即开始），验证全局词进请求、进快照、跨批次继承
+  await evaluate(`document.querySelector('.params-foot .btn.pri').click(); true`);
+  await waitFor(
+    `(() => { const s = window.__nai.state; return s.results.length >= 6 && s.batch?.status === 'done' && !s.engineRunning; })()`,
+    { label: '再跑一批跑完（全局词生效）', diagnostics: RUN_DIAGNOSTICS },
+  );
+
+  const after = await evaluate(`
+    (() => {
+      const s = window.__nai.state;
+      const latest = s.results[0];
+      return {
+        batchPrefix: s.batch.shared.promptPrefix,
+        resultPrefix: latest?.promptPrefix ?? null,
+        submitted: latest?.promptSubmitted ?? '',
+        selected: s.selectedResultId,
+        latestId: latest?.id ?? null,
+        follow: s.viewerFollow,
+        count: s.results.length,
+      };
+    })()
+  `);
+  eq('全局词：新批次继承（再跑一批不丢）', after.batchPrefix, 'global style');
+  eq('全局词：结果快照记录', after.resultPrefix, 'global style');
+  check('全局词：提交文本以它开头', String(after.submitted).startsWith('global style, '), after.submitted);
+  check(
+    '全局词：质量词仍在最后',
+    String(after.submitted).endsWith('very aesthetic, masterpiece, no text'),
+    after.submitted,
+  );
+  check('全局词：没有双逗号', !String(after.submitted).includes(',,'), after.submitted);
+  eq('再跑一批：查看器仍跟到最新一张', after.selected, after.latestId);
+  eq('再跑一批：结果累计 6 条', after.count, 6);
+
+  if (contextId) {
+    try {
+      await client.send('Target.disposeBrowserContext', { browserContextId: contextId });
+    } catch (error) {
+      log(`释放浏览器上下文失败：${error.message}`);
+    }
+  }
+  client.close();
+
+  if (jsErrors.length > 0) {
+    check(`页面无 JS 报错（${jsErrors.length} 条）`, false, jsErrors.slice(0, 3).join(' | '));
+  } else {
+    check('页面无 JS 报错', true);
+  }
+
+  console.log(`\n${failed === 0 ? '全部通过' : `${failed} 项失败`}（${lines.length} 项断言）`);
+  process.exitCode = failed === 0 ? 0 : 1;
+}
+
+main().catch((error) => {
+  console.error(`\n检查失败：${error.message}`);
+  process.exitCode = 2;
+});

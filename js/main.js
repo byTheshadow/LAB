@@ -359,6 +359,8 @@ async function persistResult(task, response, batch) {
       artistText: task.artistText ?? '',
       artistSource: task.artistSource ?? 'none',
       promptRaw: task.promptRaw ?? group?.prompt ?? '',
+      // 全局正向词单独落库：复跑时不能从 promptSubmitted 反推（全局词与组 prompt 之间没有分隔符）。
+      promptPrefix: typeof batch.shared.promptPrefix === 'string' ? batch.shared.promptPrefix : '',
       promptSubmitted: task.promptSubmitted ?? '',
       negative: task.negative ?? '',
       params: task.paramsSnapshot ?? null,
@@ -772,6 +774,8 @@ function changeModel(modelId) {
     samplesPerRequest: prev.samplesPerRequest ?? defaults.samplesPerRequest,
     // 模式是提示词层面的，不该因为换模型被悄悄重置；新模型不支持 Furry 时收回 anime。
     modelMode: model.hasFurryMode ? prev.modelMode ?? defaults.modelMode : 'anime',
+    // 全局正向词同样是提示词层面的：换模型不能把它吃掉。
+    promptPrefix: typeof prev.promptPrefix === 'string' ? prev.promptPrefix : '',
     auto: prev.auto,
     transparent: false,
   };

@@ -108,6 +108,9 @@ export function sharedFromResult(result, { mode = 'replay' } = {}) {
       model.hasFurryMode && /^fur dataset, /i.test(String(result?.promptSubmitted ?? ''))
         ? 'furry'
         : 'anime',
+    // 全局正向词从快照读回；旧结果没有这个字段就是空串（旧行为不变）。
+    // **不要**从 promptSubmitted 反推：全局词和组 prompt 之间没有可靠分隔符。
+    promptPrefix: typeof result?.promptPrefix === 'string' ? result.promptPrefix : '',
     auto: true,
   };
 }
