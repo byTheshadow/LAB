@@ -10,6 +10,8 @@ import {
 } from '../js/api/nai.js';
 import { buildRequest } from '../js/api/payload.js';
 import { defaultSharedFor } from '../js/config/models.js';
+import { countPngChunks, readPngChunks, stripPngMetadata } from '../js/image/png-clean.js';
+import { readPngTextChunks } from '../js/image/png-meta.js';
 
 let server = null;
 let base = '';
@@ -227,4 +229,43 @@ test('correlation id 是 6 位小写字母数字', () => {
   for (let i = 0; i < 20; i += 1) {
     assert.match(createCorrelationId(), /^[a-z0-9]{6}$/);
   }
+});
+
+/** 按出现顺序拼出全部 IDAT 数据（用来断言清洁副本的像素字节没被动过）。 */
+function idatBytes(bytes) {
+  const idats = readPngChunks(bytes).filter((chunk) => chunk.type === 'IDAT');
+  const total = idats.reduce((sum, chunk) => sum + (chunk.end - chunk.start), 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of idats) {
+    out.set(bytes.subarray(chunk.start, chunk.end), offset);
+    offset += chunk.end - chunk.start;
+  }
+  return out;
+}
+
+test('mock 出图带 NAI 风格元数据；清洁副本去掉全部文本块、IDAT 逐字节不变', async () => {
+  const client = makeClient();
+  const result = await client.generate(payload());
+  const original = new Uint8Array(await result.blob.arrayBuffer());
+
+  // 1) mock 图要真的带 Software / Source / Comment 三个 tEXt（否则这条测试等于空转）
+  const originalChunks = await readPngTextChunks(original);
+  assert.ok(countPngChunks(original) >= 3, `原始图应带文本块，实际 ${countPngChunks(original)}`);
+  const comment = originalChunks.find((chunk) => chunk.keyword === 'Comment');
+  assert.ok(comment, '原始图应有 Comment 文本块');
+  assert.match(comment.text, /rain, bookstore/, 'Comment 里应有 prompt');
+
+  // 2) 清洁副本：文本块 0 个，提示词彻底没了
+  const clean = stripPngMetadata(original);
+  assert.equal(countPngChunks(clean), 0);
+  assert.equal((await readPngTextChunks(clean)).length, 0);
+
+  // 3) 像素与其余块逐字节不变，尺寸不变
+  assert.deepEqual([...idatBytes(clean)], [...idatBytes(original)]);
+  assert.deepEqual(readPngSize(original), { width: 384, height: 576 });
+  assert.deepEqual(readPngSize(clean), { width: 384, height: 576 });
+
+  // 4) 原图 Blob 没被改（清洁是纯函数，出的是新字节）
+  assert.ok(countPngChunks(new Uint8Array(await result.blob.arrayBuffer())) >= 3);
 });

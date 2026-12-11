@@ -114,7 +114,22 @@ function mulberry32(seed) {
   };
 }
 
-function renderPng(seed, width = 384, height = 576) {
+/** NAI 风格的文本块：`tEXt` keyword \0 text（NAI 实际就是把 UTF-8 JSON 塞进 tEXt）。 */
+function pngTextChunk(keyword, text) {
+  return pngChunk(
+    'tEXt',
+    Buffer.concat([Buffer.from(`${keyword}\0`, 'latin1'), Buffer.from(String(text ?? ''), 'utf8')]),
+  );
+}
+
+/**
+ * 画一张 384×576 的测试图。
+ *
+ * `comment` 非空时会照 NAI 的样子写上 `Software` / `Source` / `Comment` 三个 tEXt 块
+ * —— 这样「导出清洁副本」「查 PNG」在 mock 下也能被真实验证（以前 mock 图没有元数据，
+ * 清洁出来当然是「干净」的，等于没测到）。
+ */
+function renderPng(seed, { width = 384, height = 576, comment = null } = {}) {
   const rand = mulberry32(seed);
   const a = [24 + rand() * 170, 24 + rand() * 170, 24 + rand() * 170];
   const b = [24 + rand() * 180, 24 + rand() * 180, 24 + rand() * 180];
@@ -146,7 +161,15 @@ function renderPng(seed, width = 384, height = 576) {
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8; // bit depth
   ihdr[9] = 2; // truecolor RGB
-  return Buffer.concat([PNG_SIGNATURE, pngChunk('IHDR', ihdr), pngChunk('IDAT', zlib.deflateSync(raw)), pngChunk('IEND', Buffer.alloc(0))]);
+  const chunks = [PNG_SIGNATURE, pngChunk('IHDR', ihdr)];
+  if (comment) {
+    chunks.push(pngTextChunk('Software', 'NovelAI'));
+    chunks.push(pngTextChunk('Source', 'NovelAI Diffusion V5 (mock)'));
+    chunks.push(pngTextChunk('Comment', JSON.stringify(comment)));
+  }
+  chunks.push(pngChunk('IDAT', zlib.deflateSync(raw)));
+  chunks.push(pngChunk('IEND', Buffer.alloc(0)));
+  return Buffer.concat(chunks);
 }
 
 // ---------- 最小 MessagePack 编码（map/str/bin/int/float64/bool/nil） ----------
@@ -320,10 +343,25 @@ async function handleGenerate(req, res, url) {
 
   let seed = Number(part.seed);
   if (!Number.isFinite(seed)) seed = crypto.randomInt(0, 0x100000000);
-  const png = renderPng(seed >>> 0);
-  const genId = `mock-${crypto.randomBytes(4).toString('hex')}`; // 8 位十六进制
   // 一次请求要几张：照 params.n_samples 回，samp_ix 从 0 递增（与官方一致）。
   const samples = Math.max(1, Math.min(4, Number(params.n_samples) || 1));
+  // NAI 会把 prompt / uc / 参数写进 PNG 的 Comment，mock 也照做：
+  // 不然「导出清洁副本」在 mock 下永远测不到东西。
+  const png = renderPng(seed >>> 0, {
+    comment: {
+      prompt: typeof part.input === 'string' ? part.input : '',
+      uc: typeof params.negative_prompt === 'string' ? params.negative_prompt : '',
+      steps: params.steps ?? null,
+      scale: params.scale ?? null,
+      sampler: params.sampler ?? null,
+      seed: seed >>> 0,
+      width: params.width ?? null,
+      height: params.height ?? null,
+      n_samples: samples,
+      mock: true,
+    },
+  });
+  const genId = `mock-${crypto.randomBytes(4).toString('hex')}`; // 8 位十六进制
 
   res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
   res.flushHeaders();

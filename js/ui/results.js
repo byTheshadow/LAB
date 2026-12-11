@@ -7,7 +7,7 @@
 
 import { h, clear, icon, ICONS, formatDate, formatBytes } from './dom.js';
 import { brandEmptyArt, openModal, toast } from './shell.js';
-import { cleanPngBlob, cleanFileName } from '../image/png-clean.js';
+import { cleanPngBlob, cleanFileName, countPngChunks } from '../image/png-clean.js';
 import { deepCleanFileName, deepCleanPngBlob } from '../image/png-deep-clean.js';
 import { STEALTH_MARKER, detectStealthPngComp } from '../image/png-alpha.js';
 import { openBatchDownload } from './batch-download.js';
@@ -79,6 +79,10 @@ function artistSourceLabel(source) {
 async function downloadCleanCopy(result) {
   try {
     const clean = await cleanPngBlob(result?.blob);
+    // 把「到底去掉了几个块、还剩几个」直接告诉用户：这张图本来就没元数据、或者清理没生效，
+    // 一眼就能看出来，不用再拿别的工具去猜。
+    const before = countPngChunks(new Uint8Array(await result.blob.arrayBuffer()));
+    const after = countPngChunks(new Uint8Array(await clean.arrayBuffer()));
     const name = cleanFileName(result);
     const url = URL.createObjectURL(clean);
     const link = h('a', { href: url, download: name });
@@ -86,7 +90,15 @@ async function downloadCleanCopy(result) {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
-    toast(`已导出 ${name}（原图与记录未改动）`);
+    if (after > 0) {
+      toast(`${name} 里还剩 ${after} 个元数据块（原图有 ${before} 个），请把这张图发我排查`);
+      return;
+    }
+    toast(
+      before > 0
+        ? `已导出 ${name}：去掉 ${before} 个元数据块，剩余 0；原图与记录未改动`
+        : `已导出 ${name}：这张图本来就没有元数据块；原图与记录未改动`,
+    );
   } catch (error) {
     toast(error?.message ?? '导出清洁副本失败');
   }
@@ -100,13 +112,19 @@ async function downloadDeepCleanCopy(result) {
   try {
     const clean = await deepCleanPngBlob(result?.blob);
     const name = deepCleanFileName(result);
+    const before = countPngChunks(new Uint8Array(await result.blob.arrayBuffer()));
+    const after = countPngChunks(new Uint8Array(await clean.arrayBuffer()));
     const url = URL.createObjectURL(clean);
     const link = h('a', { href: url, download: name });
     document.body.appendChild(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
-    toast(`已导出 ${name}（文本块已去、alpha 最低位已清；原图与记录未改动）`);
+    toast(
+      after > 0
+        ? `${name} 里还剩 ${after} 个元数据块，请把这张图发我排查`
+        : `已导出 ${name}：去掉 ${before} 个元数据块、alpha 最低位已清，剩余 0；原图与记录未改动`,
+    );
   } catch (error) {
     toast(error?.message ?? '深度清洁失败');
   }

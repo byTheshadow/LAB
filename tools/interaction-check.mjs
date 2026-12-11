@@ -593,6 +593,119 @@ async function main() {
   eq('复制为新组：左栏高亮 B', dup.onRow, 'B');
   eq('复制为新组：查看器回到空态（新组还没有图）', dup.selectedResultId, null);
 
+  /* ---- 9. 导出清洁副本 / 深度清洁：点真按钮，拿它生成的字节验证文本块为 0 ---- */
+  const exportProbe = await evaluate(`
+    (async () => {
+      // 9.0 选中最新一张并打开回查
+      document.querySelectorAll('.film')[0].click();
+      const openDetail = [...document.querySelectorAll('.tools button')].find((b) => b.textContent.trim() === '回查');
+      if (!openDetail) return { error: '工具条里没有「回查」' };
+      openDetail.click();
+      const modal = document.querySelector('.modal-backdrop');
+      if (!modal) return { error: '回查弹窗没打开' };
+
+      const state = window.__nai.state;
+      const targetId = state.selectedResultId;
+      const target = state.results.find((r) => r.id === targetId);
+      if (!target) return { error: '没有选中结果' };
+
+      const pngClean = await import('/js/image/png-clean.js');
+      const pngMeta = await import('/js/image/png-meta.js');
+      const original = new Uint8Array(await target.blob.arrayBuffer());
+
+      // 拦截 URL.createObjectURL 与 <a download>.click()：拿到导出真正生成的那个 Blob 和文件名
+      async function runExport(label) {
+        const button = [...document.querySelectorAll('.modal button')].find(
+          (b) => b.textContent.trim() === label,
+        );
+        if (!button) return { error: '找不到按钮：' + label };
+        let captured = null;
+        let fileName = null;
+        const originalCreate = URL.createObjectURL.bind(URL);
+        const originalClick = HTMLAnchorElement.prototype.click;
+        URL.createObjectURL = (blob) => { captured = blob; return originalCreate(blob); };
+        HTMLAnchorElement.prototype.click = function () {
+          if (this.download) fileName = this.download;
+          return originalClick.call(this);
+        };
+        button.click();
+        await new Promise((r) => setTimeout(r, 600));
+        URL.createObjectURL = originalCreate;
+        HTMLAnchorElement.prototype.click = originalClick;
+        if (!captured) return { error: label + ' 没有生成 Blob' };
+        const bytes = new Uint8Array(await captured.arrayBuffer());
+        const textChunks = await pngMeta.readPngTextChunks(bytes);
+        return {
+          fileName,
+          toast: document.querySelector('.toast')?.textContent ?? '',
+          textCount: pngClean.countPngChunks(bytes),
+          types: pngClean.listPngChunkTypes(bytes),
+          keywords: textChunks.map((chunk) => chunk.keyword),
+          size: bytes.length,
+        };
+      }
+
+      const clean = await runExport('导出清洁副本');
+      const deep = await runExport('深度清洁');
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+      return {
+        targetId,
+        seed: target.seed ?? null,
+        originalText: pngClean.countPngChunks(original),
+        originalTypes: pngClean.listPngChunkTypes(original),
+        originalKeywords: (await pngMeta.readPngTextChunks(original)).map((chunk) => chunk.keyword),
+        originalMeta: await pngMeta.readPngMetadata(original).then((m) => ({
+          prompt: (m.fields?.prompt ?? '').slice(0, 40),
+          negative: (m.fields?.negative ?? '').slice(0, 20),
+        })).catch((e) => ({ error: String(e?.message ?? e) })),
+        clean,
+        deep,
+      };
+    })()
+  `, { awaitPromise: true });
+
+  check('回查里能点出「导出清洁副本」', Boolean(exportProbe?.clean?.fileName), JSON.stringify(exportProbe?.error ?? ''));
+  if (exportProbe?.clean?.fileName) {
+    eq('原图确实带文本块（否则这条测试等于空转）', exportProbe.originalText >= 3, true);
+    check(
+      '原图文本块里有 Comment（内含 prompt）',
+      (exportProbe.originalKeywords ?? []).includes('Comment'),
+      JSON.stringify(exportProbe.originalKeywords),
+    );
+    check('原图 Comment 能读出 prompt', Boolean(exportProbe.originalMeta?.prompt), JSON.stringify(exportProbe.originalMeta));
+
+    eq('清洁副本文件名带 _clean', exportProbe.clean.fileName.includes('_clean.png'), true);
+    eq('清洁副本：文本块 0 个', exportProbe.clean.textCount, 0);
+    eq('清洁副本：一个文本块关键字都不剩', exportProbe.clean.keywords, []);
+    eq(
+      '清洁副本：只剩 IHDR / IDAT / IEND',
+      exportProbe.clean.types,
+      ['IHDR', 'IDAT', 'IEND'],
+    );
+    check(
+      '清洁副本提示词已消失（viewer 同款解析读不到 Comment）',
+      !(exportProbe.clean.keywords ?? []).includes('Comment'),
+      JSON.stringify(exportProbe.clean.keywords),
+    );
+    check(
+      '清洁副本 toast 报出「去掉 N 个块、剩余 0」',
+      /去掉 \d+ 个元数据块/.test(exportProbe.clean.toast) && /剩余 0/.test(exportProbe.clean.toast),
+      exportProbe.clean.toast,
+    );
+
+    check('深度清洁也生成了文件', Boolean(exportProbe.deep?.fileName), JSON.stringify(exportProbe.deep?.error ?? ''));
+    eq('深度清洁：文本块 0 个', exportProbe.deep?.textCount, 0);
+    eq('深度清洁：文件名带 _deepclean', String(exportProbe.deep?.fileName ?? '').includes('_deepclean.png'), true);
+    check(
+      '深度清洁 toast 报出「去掉 N 个块、剩余 0」',
+      /去掉 \d+ 个元数据块/.test(exportProbe.deep?.toast ?? '') && /剩余 0/.test(exportProbe.deep?.toast ?? ''),
+      exportProbe.deep?.toast ?? '',
+    );
+    log(`原图文本块 ${exportProbe.originalText} 个（${(exportProbe.originalKeywords ?? []).join(', ')}）→ 清洁 ${exportProbe.clean.textCount} / 深度清洁 ${exportProbe.deep?.textCount}`);
+  }
+
   if (contextId) {
     try {
       await client.send('Target.disposeBrowserContext', { browserContextId: contextId });
