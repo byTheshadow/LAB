@@ -1091,15 +1091,106 @@ input[type="range"]::-moz-range-thumb {
   color: var(--blue-ink);
 }
 
+.group-copy,
 .group-del {
   flex: none;
   opacity: 0;
   transition: opacity var(--dur) var(--ease);
 }
 
+.group-row:hover .group-copy,
+.group-row.is-on .group-copy,
 .group-row:hover .group-del,
 .group-row.is-on .group-del {
   opacity: 1;
+}
+
+/* 触屏没有 hover：把复制按钮常显，别让手机上找不到入口 */
+@media (hover: none) {
+  .group-copy {
+    opacity: 1;
+  }
+}
+
+/* ---------- 右键 / 长按菜单（组行复制） ---------- */
+
+.menu-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.menu {
+  position: fixed;
+  min-width: 208px;
+  max-width: 280px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow-float);
+}
+
+.menu-title {
+  padding: 4px 10px 6px;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+
+.menu-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-md);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease);
+}
+
+.menu-item:hover {
+  background: var(--blue-tint);
+  color: var(--blue-ink);
+}
+
+.menu-item:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: transparent;
+}
+
+.menu-hint {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--line);
+}
+
+@media (hover: none) {
+  .menu-item {
+    min-height: 44px;
+  }
 }
 
 .add-group {

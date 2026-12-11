@@ -18,6 +18,7 @@ import { createNaiClient } from './api/nai.js';
 import { QueueEngine, BatchStatus, TaskStatus, recoverInterrupted } from './queue/engine.js';
 import { expandTasks, artistPool, cloneBatchDraft, countImages, samplesPerRequest } from './queue/plan.js';
 import { reduceViewer } from './queue/results-index.js';
+import { cloneGroupDraft, groupClipboardText } from './queue/group-copy.js';
 import { batchFromResult } from './queue/clone.js';
 import {
   openDb,
@@ -58,7 +59,7 @@ import {
   saveFragment,
   deleteFragment,
 } from './data/characters.js';
-import { h } from './ui/dom.js';
+import { h, copyText } from './ui/dom.js';
 import { createShell, toast, openModal, confirmAutoQueue } from './ui/shell.js';
 import { createBatchView } from './ui/batch.js';
 import { createQueueView } from './ui/queue.js';
@@ -727,8 +728,64 @@ function addGroup() {
   resultsView.render();
 }
 
-function removeGroup(id) {
+const COPY_GROUP_LABELS = {
+  positive: '正向提示词',
+  negative: '负向提示词',
+  both: '整组提示词',
+};
+
+/**
+ * 复制一组的提示词（2026-12-11）：
+ * - `positive`：画师串 + 组 prompt；
+ * - `negative` ：只复制用户自己写的负向（不含 UC 前缀）；
+ * - `both`     ：正向一行、负向一行。
+ * 只读：不改进批次、不落库。
+ */
+async function copyGroup(id, mode = 'both') {
+  const group = state.batch?.groups.find((item) => item.id === id);
+  if (!group) return;
+  const index = state.batch.groups.indexOf(group);
+  const letter = String.fromCharCode(65 + Math.max(0, index));
+  const label = COPY_GROUP_LABELS[mode] ?? COPY_GROUP_LABELS.both;
+  const text = groupClipboardText(group, mode);
+  if (!text) {
+    toast(`${letter} 组没有可复制的${label}`);
+    return;
+  }
+  const ok = await copyText(text);
+  toast(
+    ok
+      ? `已复制 ${letter} 组的${label}`
+      : '复制失败：浏览器不允许访问剪贴板，可以手动选中右栏文本复制',
+  );
+}
+
+/** 把一组整个复制成新组，插在原组后面；不复制结果图（结果仍属于原组）。 */
+function duplicateGroup(id) {
   if (!state.batch) return;
+  if (state.engineRunning) {
+    toast('运行中不能改组，先暂停/停止');
+    return;
+  }
+  if (state.batch.groups.length >= LIMITS.maxGroups) {
+    toast(`最多 ${LIMITS.maxGroups} 组，先删一组再复制`);
+    return;
+  }
+  const index = state.batch.groups.findIndex((item) => item.id === id);
+  if (index < 0) return;
+  const letter = String.fromCharCode(65 + index);
+  const draft = cloneGroupDraft(state.batch.groups[index]);
+  if (!draft) return;
+  state.batch.groups.splice(index + 1, 0, draft);
+  focusGroup(draft.id);
+  schedulePersist();
+  batchView.render();
+  paramsView.render();
+  resultsView.render();
+  toast(`已把 ${letter} 组复制为新组，排在它后面（结果图不跟着复制）`);
+}
+
+function removeGroup(id) {  if (!state.batch) return;
   if (state.engineRunning) {
     toast('运行中不能删组，先暂停/停止');
     return;
@@ -1119,6 +1176,8 @@ Object.assign(app.actions, {
   renderBatchView: () => batchView?.render(),
   addGroup,
   removeGroup,
+  copyGroup,
+  duplicateGroup,
   changeModel,
   changeEffort,
   startBatch: startOrResume,

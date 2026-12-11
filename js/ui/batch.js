@@ -6,11 +6,60 @@
  */
 
 import { h, clear, icon, ICONS, statusLabel } from './dom.js';
+import { openContextMenu } from './context-menu.js';
 import { LIMITS } from '../config/models.js';
 import { countImages, samplesPerRequest } from '../queue/plan.js';
 
 export function createBatchView(app) {
   const root = h('div', { class: 'panel batch-panel' });
+
+  /**
+   * 组行的操作菜单（2026-12-11）：右键组行、或点行上的复制按钮都走这里。
+   * 三个复制口径 + 一个「复制为新组」，复制结果由 `app.actions.copyGroup()` 落到剪贴板。
+   */
+  function openGroupMenu(group, trigger, point) {
+    const groups = app.state.batch?.groups ?? [];
+    const index = groups.findIndex((item) => item.id === group.id);
+    const letter = String.fromCharCode(65 + Math.max(0, index));
+    const locked = Boolean(app.state.engineRunning);
+    openContextMenu({
+      x: point?.x ?? 0,
+      y: point?.y ?? 0,
+      title: `${letter} 组`,
+      trigger,
+      items: [
+        {
+          label: '复制正向提示词',
+          hint: '含画师串',
+          onSelect: () => app.actions.copyGroup(group.id, 'positive'),
+        },
+        {
+          label: '复制负向提示词',
+          hint: '不含 UC 前缀',
+          onSelect: () => app.actions.copyGroup(group.id, 'negative'),
+        },
+        {
+          label: '复制整组提示词',
+          hint: '正向 + 负向',
+          onSelect: () => app.actions.copyGroup(group.id, 'both'),
+        },
+        { divider: true },
+        {
+          label: '复制为新组',
+          hint: locked ? '运行中不能改组' : `排在 ${letter} 组后面`,
+          disabled: locked,
+          onSelect: () => app.actions.duplicateGroup(group.id),
+        },
+      ],
+    });
+  }
+
+  /** 按钮弹出的菜单，锚在按钮左下角；别让菜单盖住按钮本身。 */
+  function pointFromElement(el) {
+    const rect = el?.getBoundingClientRect?.();
+    if (!rect) return { x: 0, y: 0 };
+    return { x: rect.left, y: rect.bottom + 6 };
+  }
 
   function totalOf(batch) {
     return batch.groups.reduce((sum, group) => sum + (Number(group.count) || 0), 0);
@@ -139,6 +188,15 @@ export function createBatchView(app) {
               event.preventDefault();
               app.actions.selectGroup(group.id);
             }
+            // 键盘等价于右键：菜单键 / Shift+F10 打开操作菜单。
+            if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+              event.preventDefault();
+              openGroupMenu(group, event.currentTarget, pointFromElement(event.currentTarget));
+            }
+          },
+          oncontextmenu: (event) => {
+            event.preventDefault();
+            openGroupMenu(group, event.currentTarget, { x: event.clientX, y: event.clientY });
           },
         },
         h('span', { class: 'group-letter' }, letter),
@@ -163,6 +221,20 @@ export function createBatchView(app) {
               ? h('span', {}, `角色 ${group.characterSlots.length}`)
               : null,
           ),
+        ),
+        h(
+          'button',
+          {
+            class: 'icon-btn group-copy',
+            type: 'button',
+            'aria-label': `复制 ${letter} 组`,
+            title: '复制提示词 / 复制为新组（也可以右键这一行）',
+            onclick: (event) => {
+              event.stopPropagation();
+              openGroupMenu(group, event.currentTarget, pointFromElement(event.currentTarget));
+            },
+          },
+          icon(ICONS.copy, { size: 14 }),
         ),
         h(
           'button',

@@ -427,6 +427,172 @@ async function main() {
   eq('再跑一批：查看器仍跟到最新一张', after.selected, after.latestId);
   eq('再跑一批：结果累计 6 条', after.count, 6);
 
+  /* ---- 8. 组的复制（右键菜单 / 整组文本 / 复制为新组） ---- */
+
+  // 8.0 给 A 组写一个负向，才能断言「正向一行 + 负向一行」
+  const copySetup = await evaluate(`
+    (() => {
+      document.querySelectorAll('.group-row')[0].click();
+      const areas = document.querySelectorAll('.params-body textarea');
+      const negative = areas[1];
+      negative.value = 'lowres, bad hands';
+      negative.dispatchEvent(new Event('input', { bubbles: true }));
+      const group = window.__nai.state.batch.groups[0];
+      return { prompt: group.prompt, negative: group.negative, textareas: areas.length };
+    })()
+  `);
+  eq('复制准备：A 组负向已写入', copySetup.negative, 'lowres, bad hands');
+
+  let clipboardGranted = false;
+  try {
+    await client.send(
+      'Browser.grantPermissions',
+      {
+        origin,
+        permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+        ...(contextId ? { browserContextId: contextId } : {}),
+      },
+    );
+    await client.send('Emulation.setFocusEmulationEnabled', { enabled: true }, session);
+    clipboardGranted = true;
+  } catch (error) {
+    log(`剪贴板权限申请失败，改用页面内探针：${error.message}`);
+  }
+
+  // 8.1 右键组行 → 菜单结构与标题
+  const menu = await evaluate(`
+    (() => {
+      const row = document.querySelectorAll('.group-row')[0];
+      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 150, clientY: 320 }));
+      const panel = document.querySelector('.menu');
+      if (!panel) return null;
+      return {
+        title: panel.querySelector('.menu-title')?.textContent ?? '',
+        labels: [...panel.querySelectorAll('.menu-item .menu-label')].map((x) => x.textContent),
+        hints: [...panel.querySelectorAll('.menu-item .menu-hint')].map((x) => x.textContent),
+        focused: panel.contains(document.activeElement),
+      };
+    })()
+  `);
+  check('右键组行弹出菜单', Boolean(menu), menu ? '' : '没有 .menu');
+  eq('菜单标题是 A 组', menu?.title, 'A 组');
+  eq('菜单项', menu?.labels, ['复制正向提示词', '复制负向提示词', '复制整组提示词', '复制为新组']);
+  check('菜单打开后焦点在菜单里（键盘可用）', menu?.focused === true);
+  await shot('interaction-copy');
+
+  // 8.2 点「复制整组提示词」→ 菜单关闭 + 提示 + 剪贴板文本
+  const copyAction = await evaluate(`
+    (async () => {
+      const target = [...document.querySelectorAll('.menu-item')]
+        .find((b) => b.querySelector('.menu-label')?.textContent === '复制整组提示词');
+      target.click();
+      await new Promise((r) => setTimeout(r, 150));
+      return {
+        toast: document.querySelector('.toast')?.textContent ?? '',
+        open: Boolean(document.querySelector('.menu')),
+      };
+    })()
+  `, { awaitPromise: true });
+  eq('复制后菜单关闭', copyAction.open, false);
+  check('复制后有提示', /已复制 A 组的整组提示词/.test(copyAction.toast), copyAction.toast);
+
+  let copiedText = null;
+  if (clipboardGranted) {
+    try {
+      copiedText = await evaluate('navigator.clipboard.readText()', { awaitPromise: true });
+    } catch (error) {
+      log(`读系统剪贴板失败：${error.message}`);
+    }
+  }
+  if (copiedText === null) {
+    // 退路：在页面里装一个 writeText 探针，再复制一次，验证「应用交给剪贴板的文本」
+    copiedText = await evaluate(`
+      (async () => {
+        const original = navigator.clipboard;
+        let captured = null;
+        try {
+          Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: { writeText: async (text) => { captured = text; } },
+          });
+        } catch (error) { return 'PROBE_FAILED:' + error.message; }
+        const row = document.querySelectorAll('.group-row')[0];
+        row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 150, clientY: 320 }));
+        [...document.querySelectorAll('.menu-item')]
+          .find((b) => b.querySelector('.menu-label')?.textContent === '复制整组提示词').click();
+        await new Promise((r) => setTimeout(r, 150));
+        try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: original }); } catch (error) { /* 忽略 */ }
+        return captured;
+      })()
+    `, { awaitPromise: true });
+    log('系统剪贴板不可读，已用页面内探针比对文本');
+  }
+  // 系统剪贴板在 Windows 上会把 \n 变成 \r\n，比对前统一成 \n。
+  eq(
+    '剪贴板文本 = 正向一行 + 负向一行',
+    String(copiedText ?? '').replace(/\r\n/g, '\n'),
+    'A group, red sky\nlowres, bad hands',
+  );
+
+  // 8.3 Esc 关闭
+  const escaped = await evaluate(`
+    (() => {
+      const row = document.querySelectorAll('.group-row')[0];
+      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 150, clientY: 320 }));
+      const opened = Boolean(document.querySelector('.menu'));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return { opened, closed: !document.querySelector('.menu') };
+    })()
+  `);
+  check('Esc 关闭菜单', escaped.opened && escaped.closed, JSON.stringify(escaped));
+
+  // 8.4 组行上的复制按钮（手机 / 触屏入口）也能开菜单
+  const viaButton = await evaluate(`
+    (() => {
+      document.querySelector('.group-row .group-copy').click();
+      const panel = document.querySelector('.menu');
+      const result = { open: Boolean(panel), title: panel?.querySelector('.menu-title')?.textContent ?? '' };
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return result;
+    })()
+  `);
+  check('组行复制按钮能开菜单', viaButton.open, JSON.stringify(viaButton));
+  eq('按钮菜单标题也是 A 组', viaButton.title, 'A 组');
+
+  // 8.5 复制为新组：插在 A 后面、内容一致、选中新组
+  const dup = await evaluate(`
+    (() => {
+      const row = document.querySelectorAll('.group-row')[0];
+      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 150, clientY: 320 }));
+      [...document.querySelectorAll('.menu-item')]
+        .find((b) => b.querySelector('.menu-label')?.textContent === '复制为新组').click();
+      const s = window.__nai.state;
+      const groups = s.batch.groups;
+      return {
+        count: groups.length,
+        ids: groups.map((g) => g.id),
+        prompts: groups.map((g) => g.prompt),
+        negatives: groups.map((g) => g.negative),
+        counts: groups.map((g) => g.count),
+        secondPrompt: groups[1]?.prompt ?? null,
+        secondNegative: groups[1]?.negative ?? null,
+        secondCount: groups[1]?.count ?? null,
+        selectedGroupId: s.selectedGroupId,
+        selectedResultId: s.selectedResultId,
+        onRow: document.querySelector('.group-row.is-on .group-letter')?.textContent ?? '',
+        firstRowIdDifferent: groups[0].id !== groups[1].id,
+      };
+    })()
+  `);
+  eq('复制为新组：组数 3 → 4', dup.count, 4);
+  check('复制为新组：是新 id 且插在 A 后面', dup.firstRowIdDifferent && dup.ids[1] === dup.selectedGroupId, JSON.stringify(dup.ids));
+  eq('复制为新组：prompt 一样', dup.secondPrompt, 'A group, red sky');
+  eq('复制为新组：负向一样', dup.secondNegative, 'lowres, bad hands');
+  eq('复制为新组：张数一样', dup.secondCount, 1);
+  eq('复制为新组：选中新组', dup.selectedGroupId, dup.ids[1]);
+  eq('复制为新组：左栏高亮 B', dup.onRow, 'B');
+  eq('复制为新组：查看器回到空态（新组还没有图）', dup.selectedResultId, null);
+
   if (contextId) {
     try {
       await client.send('Target.disposeBrowserContext', { browserContextId: contextId });

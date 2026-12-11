@@ -130,6 +130,7 @@ export const ICONS = {
   plus: 'M12 5v14M5 12h14',
   minus: 'M5 12h14',
   trash: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14',
+  copy: 'M9 9h10v10H9zM5 15V5h10',
   left: 'M15 18l-6-6 6-6',
   right: 'M9 18l6-6-6-6',
   download: 'M12 3v12M7 10l5 5 5-5M4 21h16',
@@ -143,6 +144,54 @@ export const ICONS = {
   close: 'M6 6l12 12M18 6L6 18',
   sparkle: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z',
 };
+
+/**
+ * 复制文本到剪贴板。
+ *
+ * 优先 Clipboard API（https / localhost 才有）；失败就退回隐藏 textarea + `execCommand`，
+ * 因为用户在 `file://` 或受限环境里也可能打开这个工作台。
+ * @returns {Promise<boolean>} 是否真的复制成功
+ */
+export async function copyText(text) {
+  const value = typeof text === 'string' ? text : String(text ?? '');
+  if (!value) return false;
+
+  try {
+    if (globalThis.navigator?.clipboard?.writeText) {
+      await globalThis.navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    /* 权限被拒 / 非安全上下文：走下面的退路 */
+  }
+
+  try {
+    const area = h('textarea', {
+      readonly: true,
+      tabindex: '-1',
+      'aria-hidden': 'true',
+      style: {
+        position: 'fixed',
+        top: '0',
+        left: '0',
+        width: '1px',
+        height: '1px',
+        opacity: '0',
+        padding: '0',
+        border: '0',
+        pointerEvents: 'none',
+      },
+    });
+    area.value = value;
+    document.body.appendChild(area);
+    area.select?.();
+    const ok = document.execCommand?.('copy') === true;
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 /** 表单字段：label + 控件 + 可选提示。 */
 export function field(labelText, control, hint) {
