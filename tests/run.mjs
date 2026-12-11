@@ -27,5 +27,6 @@ import './zip.test.mjs';
 import './cfg-rescale.test.mjs';
 import './prompt-highlight.test.mjs';
 import './billing.test.mjs';
+import './disclaimer.test.mjs';
 import './integration.test.mjs';
 import './acceptance-errors.test.mjs';

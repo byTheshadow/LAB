@@ -7,6 +7,7 @@
 import { h, field, checkbox, clear, formatDate, formatBytes } from './dom.js';
 import { describeEndpoint, isLocalBaseUrl, DEFAULT_BASE_URL } from '../api/endpoints.js';
 import { maskToken } from '../data/settings.js';
+import { renderDisclaimerPanel } from './disclaimer.js';
 
 function block(title, children, subtitle) {
   return h(
@@ -302,6 +303,7 @@ export function createSettingsView(app) {
       buildEndpointBlock(),
       buildRiskBlock(),
       buildDataBlock(),
+      renderDisclaimerPanel(),
     );
     root.appendChild(inner);
   }

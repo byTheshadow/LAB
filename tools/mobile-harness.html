@@ -23,7 +23,10 @@
     window.__probe = {
       width: Number(params.get('w') || 390),
       height: Number(params.get('h') || 844),
+      // 应用是 hash 路由，且 boot() 结尾会强制 setView('workbench')，
+      // 所以深链在冷启动时会被覆盖；这里改成「真的去点那个页签」，顺带验证导航本身能点。
       path: params.get('path') || '/',
+      view: params.get('view') || '',
     };
     const frame = document.getElementById('frame');
     frame.width = window.__probe.width;
@@ -57,8 +60,7 @@
       return parts.join('>');
     };
 
-    function measure() {
-      const doc = frame.contentDocument;
+    function measure() {      const doc = frame.contentDocument;
       const win = frame.contentWindow;
       if (!doc || !win) return ['读不到 iframe 文档（跨源？）'];
 
@@ -156,6 +158,27 @@
 
     report.innerHTML = measure().join('\n');
     document.title = 'measured';
+
+    // `?view=settings|library`：真的去点对应页签（应用是 hash 路由，冷启动时 boot() 会强制
+    // setView('workbench')，所以直接改 hash 会被覆盖）。点完同步重测一次。
+    const wantedTab = { workbench: '工作台', library: '库', settings: '设置' }[window.__probe.view];
+    if (wantedTab) {
+      const tab = [...frame.contentDocument.querySelectorAll('.tabs .tab')].find(
+        (el) => el.textContent.trim() === wantedTab,
+      );
+      if (tab) {
+        tab.click();
+        report.innerHTML = measure().join('\n') + `\n（已点开「${wantedTab}」页签）`;
+      } else {
+        report.innerHTML += `\n没找到「${wantedTab}」页签`;
+      }
+    }
+
+    // `?open=1`：把所有 <details> 展开，用来核对折叠内容的排版
+    if (new URLSearchParams(location.search).get('open') === '1') {
+      for (const details of frame.contentDocument.querySelectorAll('details')) details.open = true;
+      report.innerHTML = measure().join('\n') + '\n（已展开全部折叠块）';
+    }
 
     // `?scroll=bottom`：把 iframe 滚到底，用来核对「开始」是不是真的吸在底部。
     const scrollMode = new URLSearchParams(location.search).get('scroll');

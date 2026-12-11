@@ -7,6 +7,7 @@
 
 import { h, clear, statusLabel } from './dom.js';
 import { isOfficialBaseUrl, isLocalBaseUrl } from '../api/endpoints.js';
+import { renderDisclaimerBody } from './disclaimer.js';
 
 /** 静态品牌标记（X-ray 蓝莓）。只在这里与空态使用，绝不冒充生成结果。 */
 const BRAND_SPRITE = `
@@ -364,6 +365,13 @@ export async function confirmAutoQueue() {
       h('li', {}, '账号风险由使用者承担，本工具不把它包装成“官方允许”。'),
     ),
     h('label', { class: 'check' }, checkbox, '我了解风险，并同意为这批启用自动队列'),
+    // 第一次真正需要读条款就是这一刻：就地展开，不再跳一层弹窗（避免两个 Esc 互相干扰）
+    h(
+      'details',
+      { class: 'about-details' },
+      h('summary', {}, '完整免责声明（功能说明 / 规则依据 / 合规提醒）'),
+      renderDisclaimerBody({ compact: true }),
+    ),
   );
 
   const ok = await openModal({

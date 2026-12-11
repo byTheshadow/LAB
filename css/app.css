@@ -2577,6 +2577,134 @@ pre.text-block {
   overflow-wrap: anywhere;
 }
 
+/* ---------- 关于 / 免责声明（设置页与首次确认弹窗共用） ---------- */
+
+.about {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  line-height: 1.62;
+}
+
+.about-compact {
+  gap: 8px;
+}
+
+.about-meta {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.about-p {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+/* 立场句：用蓝色文字 + 左侧不加边线（DESIGN 禁止单边框强调），只提字号与权重 */
+.about-emph {
+  margin: 0;
+  color: var(--blue-ink);
+  font-weight: 600;
+}
+
+.about-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.about-h3 {
+  margin: 8px 0 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: 0.01em;
+}
+
+.about-ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--ink-2);
+}
+
+.about-ul li {
+  overflow-wrap: anywhere;
+}
+
+.about-quote {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.about-quote p {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.about-quote cite {
+  font-style: normal;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+
+.about-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.about-link {
+  color: var(--blue-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  /* 单独成行的外链要有足够热区（正文里的行内链接不在此列） */
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px 0;
+}
+
+.about-details {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.55);
+  padding: 10px 12px;
+}
+
+.about-details > summary {
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+}
+
+.about-details[open] > summary {
+  margin-bottom: 8px;
+}
+
 /* ---------- 移动端 / 触摸（2026-12-11 用户指定：手机要能正常看、能操作） ---------- */
 
 /*
@@ -2656,6 +2784,17 @@ pre.text-block {
 
   .add-group {
     min-height: 44px;
+  }
+
+  /* 免责声明的折叠触发器与外链在手机上也要点得中 */
+  .about-details > summary,
+  .about-links .about-link {
+    min-height: 40px;
+  }
+
+  input[type='checkbox'] {
+    width: 20px;
+    height: 20px;
   }
 
   /* 16px 以下 iOS / iPadOS Safari 聚焦输入框时会自动放大整页 */
