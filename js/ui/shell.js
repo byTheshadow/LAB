@@ -111,23 +111,6 @@ export function createShell(app) {
     h('header', { class: 'topbar' }, brand, nav, h('div', { class: 'spacer' }), chips),
     noticeSlot,
     viewRoot,
-    h(
-      'footer',
-      { class: 'site-credit' },
-      h('span', {}, 'by shadow'),
-      h('span', { class: 'site-credit-sep', 'aria-hidden': 'true' }, '·'),
-      h('span', {}, '推荐工具'),
-      h(
-        'a',
-        {
-          href: 'https://bytheshadow.github.io/cleanframe/',
-          target: '_blank',
-          rel: 'noreferrer noopener',
-        },
-        'CleanFrame',
-      ),
-      h('span', {}, '图片元数据清理 / 水印 / 拼图'),
-    ),
   );
 
   function chip({ text, tone = '', live = false, title = '', onClick = null }) {

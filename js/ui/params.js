@@ -30,6 +30,7 @@ import { artistPool, samplesPerRequest, countImages } from '../queue/plan.js';
 import { createArtistAnalysis } from './artist-analysis.js';
 import { createPromptHighlight } from './prompt-highlight.js';
 import { HELP, ucHelpFor, qualityHelpFor } from '../config/help.js';
+import { WARDROBE_FILTER_LABELS } from '../config/wardrobes.js';
 
 const QUALITY_LABELS = { standard: 'Standard', light: 'Light', none: 'None' };
 const UC_LABELS = { heavy: 'Heavy', light: 'Light', furryFocus: 'Furry Focus', humanFocus: 'Human Focus', none: 'None' };
@@ -339,16 +340,63 @@ export function createParamsView(app) {
           },
         },
       );
-      const wardrobeSelect = selectEl(
-        [{ value: '', label: '— 不穿 —' }, ...wardrobes.map((item) => ({ value: item.id, label: item.name }))],
-        (slot.wardrobeIds ?? [])[0] ?? '',
+      const wardrobeMode = selectEl(
+        [
+          { value: 'manual', label: '手动衣柜' },
+          { value: 'random', label: '每张随机衣柜' },
+        ],
+        slot.wardrobeMode ?? 'manual',
         {
           onchange: (event) => {
-            slot.wardrobeIds = event.target.value ? [event.target.value] : [];
+            slot.wardrobeMode = event.target.value;
             app.actions.scheduleDraftSave();
+            render();
           },
         },
       );
+      const wardrobeGender = selectEl(
+        Object.entries(WARDROBE_FILTER_LABELS).map(([value, label]) => ({ value, label })),
+        slot.wardrobeGender ?? 'all',
+        {
+          onchange: (event) => {
+            slot.wardrobeGender = event.target.value;
+            app.actions.scheduleDraftSave();
+            render();
+          },
+        },
+      );
+      const wardrobeSelect = slot.wardrobeMode === 'random'
+        ? h(
+            'select',
+            {
+              multiple: true,
+              size: Math.min(3, Math.max(2, wardrobes.length)),
+              'aria-label': '随机衣柜池',
+              onchange: (event) => {
+                slot.wardrobeIds = Array.from(event.target.selectedOptions).map((option) => option.value);
+                app.actions.scheduleDraftSave();
+              },
+            },
+            wardrobes.length === 0
+              ? h('option', { value: '', disabled: true }, '（衣柜库为空）')
+              : wardrobes.map((item) =>
+                  h(
+                    'option',
+                    { value: item.id, selected: (slot.wardrobeIds ?? []).includes(item.id) },
+                    item.name,
+                  ),
+                ),
+          )
+        : selectEl(
+            [{ value: '', label: '— 不穿 —' }, ...wardrobes.map((item) => ({ value: item.id, label: item.name }))],
+            (slot.wardrobeIds ?? [])[0] ?? '',
+            {
+              onchange: (event) => {
+                slot.wardrobeIds = event.target.value ? [event.target.value] : [];
+                app.actions.scheduleDraftSave();
+              },
+            },
+          );
       const fragmentSelect = h(
         'select',
         {
@@ -416,7 +464,11 @@ export function createParamsView(app) {
             'div',
             { class: 'slot-fields' },
             h('div', { class: 'wide field' }, h('label', {}, '角色'), characterSelect),
-            h('div', { class: 'field' }, h('label', {}, '衣柜'), wardrobeSelect),
+            h('div', { class: 'field' }, h('label', {}, '衣柜模式'), wardrobeMode),
+            slot.wardrobeMode === 'random'
+              ? h('div', { class: 'field' }, h('label', {}, '分类筛选'), wardrobeGender)
+              : null,
+            h('div', { class: 'field' }, h('label', {}, slot.wardrobeMode === 'random' ? '随机衣柜池' : '衣柜'), wardrobeSelect),
             h('div', { class: 'field' }, h('label', {}, '位置'), positionSelect),
             h('div', { class: 'wide field' }, h('label', {}, '固定标签'), fragmentSelect),
           ),
@@ -436,6 +488,8 @@ export function createParamsView(app) {
             group.characterSlots.push({
               id: `slot_${Date.now()}_${group.characterSlots.length}`,
               characterId: characters[0]?.id ?? '',
+              wardrobeMode: 'manual',
+              wardrobeGender: 'all',
               wardrobeIds: [],
               fragmentIds: [],
               x: null,

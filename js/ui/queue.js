@@ -99,6 +99,23 @@ export function createQueueView(app) {
     );
   }
 
+  function buildWardrobeDrawLine(tasks) {
+    const wardrobes = new Map((app.state.library?.wardrobes ?? []).map((item) => [item.id, item.name]));
+    const drawn = [];
+    for (const task of tasks) {
+      const randomNames = (task.characterSlots ?? [])
+        .map((slot) => String(slot.wardrobeSource ?? '').startsWith('random:')
+          ? wardrobes.get(slot.wardrobeIds?.[0]) ?? slot.wardrobeIds?.[0]
+          : null)
+        .filter(Boolean);
+      if (randomNames.length > 0) {
+        drawn.push(`${String(task.index + 1).padStart(2, '0')} ${randomNames.join(' / ')}`);
+      }
+    }
+    if (drawn.length === 0) return null;
+    return h('div', { class: 'q-artists', 'aria-label': '随机衣柜预抽结果' }, '预抽衣柜：', drawn.join(' · '));
+  }
+
   function lastErrorMessage(tasks) {
     const failedTask = tasks.find((task) => task.error?.message);
     if (!failedTask) return '';
@@ -221,6 +238,9 @@ export function createQueueView(app) {
 
     const draws = total > 0 ? buildDrawLine(tasks) : null;
     if (draws) root.appendChild(draws);
+
+    const wardrobeDraws = total > 0 ? buildWardrobeDrawLine(tasks) : null;
+    if (wardrobeDraws) root.appendChild(wardrobeDraws);
 
     if (note.text) {
       root.appendChild(h('div', { class: `queue-note ${note.cls}`.trim() }, note.text));

@@ -16,7 +16,7 @@ import { buildRequest, PayloadError, validateShared } from './api/payload.js';
 import { normalizeBaseUrl, normalizeProxyUrl } from './api/endpoints.js';
 import { createNaiClient } from './api/nai.js';
 import { QueueEngine, BatchStatus, TaskStatus, recoverInterrupted } from './queue/engine.js';
-import { expandTasks, artistPool, cloneBatchDraft, countImages, samplesPerRequest } from './queue/plan.js';
+import { expandTasks, artistPool, wardrobePool, cloneBatchDraft, countImages, samplesPerRequest } from './queue/plan.js';
 import { reduceViewer } from './queue/results-index.js';
 import { cloneGroupDraft, groupClipboardText } from './queue/group-copy.js';
 import { batchFromResult } from './queue/clone.js';
@@ -177,6 +177,20 @@ function fallbackEmptyDrawPools(batch) {
     group.artistMode = 'manual';
     group.artistIds = [];
     fallbacks.push(String.fromCharCode(65 + index));
+  });
+  return fallbacks;
+}
+
+function fallbackEmptyWardrobePools(batch) {
+  const fallbacks = [];
+  batch.groups.forEach((group, groupIndex) => {
+    (group.characterSlots ?? []).forEach((slot, slotIndex) => {
+      if (slot.wardrobeMode !== 'random') return;
+      if (wardrobePool(slot, state.library.wardrobes).length > 0) return;
+      slot.wardrobeMode = 'manual';
+      slot.wardrobeIds = [];
+      fallbacks.push(`${String.fromCharCode(65 + groupIndex)}-${slotIndex + 1}`);
+    });
   });
   return fallbacks;
 }
@@ -949,7 +963,19 @@ async function startFresh() {
     paramsView.render();
   }
 
-  const tasks = expandTasks(batch, { artists: state.library.artists });
+  const emptyWardrobePools = fallbackEmptyWardrobePools(batch);
+  if (emptyWardrobePools.length > 0) {
+    schedulePersist();
+    setNotice({
+      type: 'warn',
+      text: `${emptyWardrobePools.join('、')} 角色槽的随机衣柜池为空，已回退为手动模式。`,
+    });
+    toast('有角色槽的随机衣柜池为空，已回退为手动');
+    batchView.render();
+    paramsView.render();
+  }
+
+  const tasks = expandTasks(batch, { artists: state.library.artists, wardrobes: state.library.wardrobes });
   batch.status = BatchStatus.running;
   batch.pauseReason = null;
   batch.startedAt = Date.now();
@@ -1146,6 +1172,18 @@ async function saveLibraryItem(type, payload) {
   }
 }
 
+async function bulkImportLibrary({ artists = [], wardrobes = [] } = {}) {
+  for (const item of artists) await saveArtist(item);
+  for (const item of wardrobes) await saveWardrobe(item);
+  await reloadLibraryData();
+  libraryView.render();
+  if (state.view === 'workbench') {
+    batchView.render();
+    paramsView.render();
+  }
+  return { artists: artists.length, wardrobes: wardrobes.length };
+}
+
 async function deleteLibraryItem(type, id) {
   if (type === 'artists') await deleteArtist(id);
   else if (type === 'characters') await deleteCharacter(id);
@@ -1162,6 +1200,7 @@ async function deleteLibraryItem(type, id) {
 Object.assign(app.actions, {
   setView,
   setNotice,
+  bulkImportLibrary,
   saveSettings,
   saveToken,
   testConnection,

@@ -12,6 +12,7 @@ import './stream.test.mjs';
 import './queue.test.mjs';
 import './artist-parse.test.mjs';
 import './artist-random.test.mjs';
+import './wardrobe-random.test.mjs';
 import './result-clone.test.mjs';
 import './png-clean.test.mjs';
 import './batch-rerun.test.mjs';

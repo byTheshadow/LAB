@@ -185,31 +185,44 @@ button {
   filter: drop-shadow(0 8px 14px rgba(26, 123, 255, 0.3));
 }
 
-.site-credit {
-  flex: none;
-  min-height: 28px;
+.settings-credit {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 7px;
-  padding: 4px 16px 8px;
+  gap: 10px;
+  margin: 14px 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(100, 137, 220, 0.18);
+  border-radius: var(--radius-md);
+  background: rgba(239, 245, 255, 0.58);
+}
+
+.settings-credit img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  flex: none;
+}
+
+.settings-credit-name {
+  color: var(--ink-1);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.settings-credit-desc {
   color: var(--ink-3);
   font-size: var(--fs-xs);
-  letter-spacing: 0.01em;
+  line-height: 1.5;
 }
 
-.site-credit a {
+.settings-credit-desc a {
   color: #2368d8;
-  text-decoration: none;
   font-weight: 650;
+  text-decoration: none;
 }
 
-.site-credit a:hover {
+.settings-credit-desc a:hover {
   text-decoration: underline;
-}
-
-.site-credit-sep {
-  color: rgba(75, 101, 163, 0.42);
 }
 
 .brand-text {
@@ -2017,6 +2030,13 @@ input[type="range"]::-moz-range-thumb {
   font-size: var(--fs-2xl);
   font-weight: 600;
   letter-spacing: -0.01em;
+}
+
+.lib-import {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .lib-tabs {

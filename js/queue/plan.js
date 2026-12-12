@@ -14,12 +14,45 @@
 import { LIMITS } from '../config/models.js';
 import { newId } from '../data/db.js';
 import { BatchStatus, TaskStatus } from './engine.js';
+import { matchesWardrobeFilter } from '../config/wardrobes.js';
 
 /** 组里勾选、且仍然存在的库条目。顺序跟随库的顺序，保证轮换稳定。 */
 export function artistPool(group, artists = []) {
   const ids = new Set(Array.isArray(group?.artistIds) ? group.artistIds : []);
   if (ids.size === 0) return [];
   return (Array.isArray(artists) ? artists : []).filter((artist) => ids.has(artist.id));
+}
+
+/** 角色槽位里勾选、且仍存在的衣柜，顺序跟随衣柜库。 */
+export function wardrobePool(slot, wardrobes = []) {
+  const ids = new Set(Array.isArray(slot?.wardrobeIds) ? slot.wardrobeIds : []);
+  if (ids.size === 0) return [];
+  return (Array.isArray(wardrobes) ? wardrobes : []).filter(
+    (wardrobe) => ids.has(wardrobe.id) && matchesWardrobeFilter(wardrobe.gender, slot?.wardrobeGender ?? 'all'),
+  );
+}
+
+/** 为一个角色槽位决定本张图使用的衣柜。随机结果写入任务快照，不在重试时重抽。 */
+export function resolveWardrobe(slot, { wardrobes = [], random = Math.random } = {}) {
+  const mode = slot?.wardrobeMode ?? 'manual';
+  const pool = wardrobePool(slot, wardrobes);
+  if (mode === 'random') {
+    if (pool.length === 0) {
+      return { wardrobeIds: [], source: 'manual', warning: 'empty-pool' };
+    }
+    const roll = Math.floor(Number(random()) * pool.length);
+    const picked = pool[Math.min(pool.length - 1, Math.max(0, roll))];
+    return { wardrobeIds: [picked.id], source: `random:${picked.id}`, warning: null };
+  }
+  return { wardrobeIds: pool.length > 0 ? [pool[0].id] : [], source: 'manual', warning: null };
+}
+
+/** 复制角色槽位并写入本张任务实际使用的衣柜。 */
+export function resolveCharacterSlots(slots = [], wardrobes = [], random = Math.random) {
+  return (Array.isArray(slots) ? slots : []).map((slot) => {
+    const resolved = resolveWardrobe(slot, { wardrobes, random });
+    return { ...slot, wardrobeIds: resolved.wardrobeIds, wardrobeSource: resolved.source };
+  });
 }
 
 /**
@@ -86,7 +119,7 @@ export function countImages(batch) {
  */
 export function expandTasks(
   batch,
-  { artists = [], random = Math.random, id = newId, maxSeed = LIMITS.maxSeed } = {},
+  { artists = [], wardrobes = [], random = Math.random, id = newId, maxSeed = LIMITS.maxSeed } = {},
 ) {
   const tasks = [];
   const groups = Array.isArray(batch?.groups) ? batch.groups : [];
@@ -110,6 +143,7 @@ export function expandTasks(
         artistText: artist.text,
         artistSource: artist.source,
         artistIds: artist.ids,
+        characterSlots: resolveCharacterSlots(group.characterSlots, wardrobes, random),
         promptRaw: group.prompt ?? '',
         promptSubmitted: '',
         negative: group.negative ?? '',

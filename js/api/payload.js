@@ -300,7 +300,9 @@ export function buildRequest({ batch, group, task, lib = {} }) {
     positiveText: positive,
   });
 
-  const characters = composeCharacters(group?.characterSlots, lib);
+  // 任务已有衣柜快照时优先使用它，保证暂停 / 重试 / 刷新不会重新抽衣服。
+  const characterSlots = Array.isArray(task?.characterSlots) ? task.characterSlots : group?.characterSlots;
+  const characters = composeCharacters(characterSlots, lib);
   if (characters.length > model.maxCharacters) {
     throw new PayloadError(`${model.label} 最多 ${model.maxCharacters} 个角色`);
   }

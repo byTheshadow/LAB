@@ -7,6 +7,7 @@
 
 import { STORE, listLibrary, putLibrary, deleteLibrary, get, newId } from './db.js';
 import { normalizeTags } from './artists.js';
+import { normalizeWardrobeGender } from '../config/wardrobes.js';
 
 function createEntity(storeName, prefix, build) {
   return {
@@ -44,6 +45,7 @@ const characters = createEntity(STORE.characters, 'chr', (input, existing) => ({
 
 const wardrobes = createEntity(STORE.wardrobes, 'wrd', (input, existing) => ({
   name: String(input.name ?? existing?.name ?? '').trim(),
+  gender: normalizeWardrobeGender(input.gender ?? existing?.gender),
   tags: normalizeTags(input.tags ?? existing?.tags ?? []),
   notes: String(input.notes ?? existing?.notes ?? '').trim(),
 }));

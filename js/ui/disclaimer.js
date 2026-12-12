@@ -101,6 +101,31 @@ export function renderDisclaimerPanel() {
         '生图辅助是小批量、错峰、由你发起的排队；本工具不设计也不支持持续无人值守的自动生成或批量刷取。',
       ),
       h(
+        'div',
+        { class: 'settings-credit' },
+        h('img', { src: 'assets/brand-orbit-camera.png', alt: '' }),
+        h(
+          'div',
+          {},
+          h('div', { class: 'settings-credit-name' }, 'by shadow'),
+          h(
+            'div',
+            { class: 'settings-credit-desc' },
+            '推荐工具：',
+            h(
+              'a',
+              {
+                href: 'https://bytheshadow.github.io/cleanframe/',
+                target: '_blank',
+                rel: 'noopener noreferrer',
+              },
+              'CleanFrame',
+            ),
+            ' · 图片元数据清理、水印、拼图',
+          ),
+        ),
+      ),
+      h(
         'details',
         { class: 'about-details' },
         h('summary', {}, '展开完整免责声明（功能说明 / 规则依据 / 合规提醒）'),

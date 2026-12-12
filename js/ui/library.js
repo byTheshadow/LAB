@@ -7,6 +7,7 @@
 import { h, clear, field, icon, ICONS, formatDate } from './dom.js';
 import { openModal, toast } from './shell.js';
 import { createArtistAnalysis } from './artist-analysis.js';
+import { WARDROBE_GENDER_LABELS } from '../config/wardrobes.js';
 
 const TABS = [
   { id: 'artists', label: '画师串', store: 'artists' },
@@ -147,8 +148,24 @@ export function createLibraryView(app) {
       });
     } else {
       const tags = h('textarea', { rows: 3, placeholder: '标签，逗号或换行分隔' }, (item?.tags ?? []).join(', '));
-      parts.push(field('名称', name), field('标签', tags), field('备注', notes));
-      collect = () => ({ id: item?.id, name: name.value, tags: parseList(tags.value), notes: notes.value });
+      const gender = tab === 'wardrobes'
+        ? h('select', {}, ...Object.entries(WARDROBE_GENDER_LABELS).map(([value, label]) =>
+            h('option', { value, selected: (item?.gender ?? 'unisex') === value }, label),
+          ))
+        : null;
+      parts.push(
+        field('名称', name),
+        ...(gender ? [field('分类', gender, '只用于衣柜分类与随机筛选，不代表角色性别。')] : []),
+        field('标签', tags),
+        field('备注', notes),
+      );
+      collect = () => ({
+        id: item?.id,
+        name: name.value,
+        ...(gender ? { gender: gender.value } : {}),
+        tags: parseList(tags.value),
+        notes: notes.value,
+      });
     }
 
     return h(
@@ -200,6 +217,7 @@ export function createLibraryView(app) {
 
   function buildCard(item) {
     const hue = hashHue(item.name || item.id);
+    const genderNote = tab === 'wardrobes' ? ` · ${WARDROBE_GENDER_LABELS[item.gender ?? 'unisex'] ?? '中性'}` : '';
     const cover = h(
       'div',
       {
@@ -264,7 +282,7 @@ export function createLibraryView(app) {
         'div',
         { class: 'lib-card-top' },
         cover,
-        h('div', { class: 'lib-name' }, h('h3', {}, item.name || '未命名'), h('p', {}, noteOf(item) || '—')),
+        h('div', { class: 'lib-name' }, h('h3', {}, item.name || '未命名'), h('p', {}, `${noteOf(item) || '—'}${genderNote}`)),
       ),
       h('p', { class: 'lib-sum' }, summaryOf(item)),
       h('div', { class: 'lib-actions', style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, actions),
@@ -326,6 +344,39 @@ export function createLibraryView(app) {
     return slot;
   }
 
+  function buildImportControls() {
+    const input = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      input.value = '';
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        const payload = Array.isArray(parsed)
+          ? { artists: tab === 'artists' ? parsed : [], wardrobes: tab === 'wardrobes' ? parsed : [] }
+          : {
+              artists: Array.isArray(parsed?.artists) ? parsed.artists : [],
+              wardrobes: Array.isArray(parsed?.wardrobes) ? parsed.wardrobes : [],
+            };
+        if (payload.artists.length === 0 && payload.wardrobes.length === 0) {
+          toast('没有找到可导入的画师串或衣柜数组');
+          return;
+        }
+        const result = await app.actions.bulkImportLibrary(payload);
+        toast(`已导入 ${result.artists} 条画师串、${result.wardrobes} 件衣柜`);
+      } catch (error) {
+        toast(`导入失败：${error?.message ?? error}`);
+      }
+    });
+    return h(
+      'div',
+      { class: 'lib-import' },
+      input,
+      h('button', { class: 'btn ghost small', type: 'button', onclick: () => input.click() }, '批量导入 JSON'),
+      h('span', { class: 'hint' }, '当前页可导入数组，也支持同时包含 artists / wardrobes。'),
+    );
+  }
+
   function render() {
     clear(root);
     const inner = h('div', { class: 'library-inner' });
@@ -337,6 +388,7 @@ export function createLibraryView(app) {
         h('h1', { class: 'lib-title' }, '库'),
         buildTabs(),
         h('div', { class: 'spacer' }),
+        buildImportControls(),
         h('span', { class: 'hint' }, '画师串、角色、衣柜与固定标签都只存在本地。'),
       ),
     );

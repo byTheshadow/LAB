@@ -205,6 +205,21 @@ test('角色：本体 → 衣柜 → 固定标签，带坐标', () => {
   ]);
 });
 
+test('角色请求优先使用任务里的随机衣柜快照', () => {
+  const group = makeGroup({
+    characterSlots: [
+      { characterId: 'c1', wardrobeIds: ['w1'], fragmentIds: [] },
+    ],
+  });
+  const task = makeTask({
+    characterSlots: [
+      { characterId: 'c1', wardrobeIds: [], fragmentIds: [], wardrobeSource: 'random:missing' },
+    ],
+  });
+  const payload = buildRequest({ batch: makeBatch('nai-diffusion-5-full'), group, task, lib: LIB });
+  assert.equal(payload.parameters.characterPrompts[0].prompt, '1girl, short hair');
+});
+
 test('角色：没给坐标时 use_coords=false、中心 0.5', () => {
   const group = makeGroup({ characterSlots: [{ characterId: 'c1', wardrobeIds: [], fragmentIds: [] }] });
   const payload = buildRequest({ batch: makeBatch('nai-diffusion-5-full'), group, task: makeTask(), lib: LIB });
