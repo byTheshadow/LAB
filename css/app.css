@@ -177,6 +177,41 @@ button {
   overflow: visible;
 }
 
+.brand .mark img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 14px rgba(26, 123, 255, 0.3));
+}
+
+.site-credit {
+  flex: none;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 4px 16px 8px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.01em;
+}
+
+.site-credit a {
+  color: #2368d8;
+  text-decoration: none;
+  font-weight: 650;
+}
+
+.site-credit a:hover {
+  text-decoration: underline;
+}
+
+.site-credit-sep {
+  color: rgba(75, 101, 163, 0.42);
+}
+
 .brand-text {
   display: flex;
   align-items: baseline;

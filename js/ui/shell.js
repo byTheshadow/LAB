@@ -62,7 +62,7 @@ export function brandMark(size = 38) {
     'aria-hidden': 'true',
     style: { width: `${size}px`, height: `${size}px` },
   });
-  wrap.innerHTML = '<svg viewBox="-64 -64 128 128"><use href="#xberry"></use></svg>';
+  wrap.appendChild(h('img', { src: 'assets/brand-orbit-camera.png', alt: '' }));
   return wrap;
 }
 
@@ -111,6 +111,23 @@ export function createShell(app) {
     h('header', { class: 'topbar' }, brand, nav, h('div', { class: 'spacer' }), chips),
     noticeSlot,
     viewRoot,
+    h(
+      'footer',
+      { class: 'site-credit' },
+      h('span', {}, 'by shadow'),
+      h('span', { class: 'site-credit-sep', 'aria-hidden': 'true' }, '·'),
+      h('span', {}, '推荐工具'),
+      h(
+        'a',
+        {
+          href: 'https://bytheshadow.github.io/cleanframe/',
+          target: '_blank',
+          rel: 'noreferrer noopener',
+        },
+        'CleanFrame',
+      ),
+      h('span', {}, '图片元数据清理 / 水印 / 拼图'),
+    ),
   );
 
   function chip({ text, tone = '', live = false, title = '', onClick = null }) {
