@@ -22,7 +22,7 @@
 
 - 不做云端账号体系、不做多人共享、不做服务端保存 Key。
 - 不绕过 NovelAI 的登录、订阅或额度。
-- 不在 v1 接入局部重绘 / 增强 / 放大；先核对接口与费用。
+- 不在 v1 接入局部重绘 / 增强 / 放大；先核对接口与费用。（2026-12-15：放大已核对并接入，见 §8.1；其余仍未接入）
 - 不把单张成片当成“画风定论”；分析页只呈现本次对比。
 
 ---
@@ -240,12 +240,12 @@ StylePreset
 |---|---|---|
 | 局部重绘 | `action: "infill"` + `*-inpainting` 模型 + `image`/`mask` + `inpaintImg2ImgStrength` | mask 语义、费用、画布交互需实测 |
 | 增强 | `action: "img2img"` + `strength`/`noise`，可带放大 | 参数映射与费用需核对 |
-| 放大 | `POST /ai/upscale`，V5 系 4×，`image`/`model`/`declared_blur_sigma` | 社区实测 V3/V4/V4.5 被拒；402 可能存在 |
+| 放大 | **已实现（2026-12-15）**：`POST /ai/upscale`，multipart `image` / `model: nai-diffusion-5-curated` / `declared_blur_sigma: 0`，固定 4×，响应 ZIP 里的 `image*.png` | 不发送 width/height/scale；回查里「AI 放大 4×」，新 Result 不覆盖原图；402 已处理；费用只做资格提示不显示金额（见 `验收/放大-核对.md`） |
 | 图生图 | `action: "img2img"` + 图片输入 + `strength`/`noise` | 与增强共用大部分链路；需实测 |
 | 参考图 | reference / director 字段、参考图张数与强度 | 字段名、张数限制与费用需实测 |
 | 模型导入 / 从图片导入参数 | 解析 PNG 文本块里的 metadata JSON，恢复 model / prompt / 参数 | 与 PNG 查看器共用解析层；不覆盖当前批次 |
 
-未实测前，入口显示“实验室/需实测”，不写成“已支持”。
+未实测前，入口显示“实验室/需实测”，不写成“已支持”。（放大已按官方 bundle 核对并用 mock 跑通；真实 Key 尚未验收。）
 
 ### 8.2 清洁导出
 
@@ -306,7 +306,7 @@ StylePreset
 
 ### v2
 
-- 局部重绘、增强、放大、图生图、参考图、模型导入（逐项实测后）
+- 局部重绘、增强、图生图、参考图、模型导入（逐项实测后）；放大**已完成**（2026-12-15，见 §8.1）
 
 ---
 

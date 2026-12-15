@@ -15,6 +15,7 @@ import {
 } from './config/models.js';
 import { buildRequest, PayloadError, validateShared } from './api/payload.js';
 import { normalizeBaseUrl, normalizeProxyUrl } from './api/endpoints.js';
+import { UPSCALE } from './config/upscale.js';
 import { createNaiClient } from './api/nai.js';
 import { QueueEngine, BatchStatus, TaskStatus, recoverInterrupted } from './queue/engine.js';
 import { expandTasks, artistPool, wardrobePool, cloneBatchDraft, countImages, samplesPerRequest } from './queue/plan.js';
@@ -92,6 +93,8 @@ const state = {
   preview: null,
   notice: null,
   busy: false,
+  // 同一时间只允许 1 个请求在途：放大进行中时禁止开始/继续生成队列，反之亦然。
+  upscaling: false,
   modelLabel: (id) => {
     try {
       return getModel(id).label;
@@ -415,6 +418,87 @@ async function persistResult(task, response, batch) {
   if (resultsView) resultsView.render();
   if (shell) shell.render();
   return ids;
+}
+
+/**
+ * 放大结果落库：每张返回的图存一条新 Result（不覆盖源图、不改源记录）。
+ * 与 persistResult 一样走容量淘汰，并把新结果交给查看器（auto 跟随 / pinned 不抢）。
+ */
+async function persistUpscaleResults(source, response) {
+  const images = Array.isArray(response?.images) ? response.images : [];
+  const ids = [];
+  for (const [offset, image] of images.entries()) {
+    const result = {
+      id: newId('res'),
+      batchId: source.batchId ?? null,
+      groupId: source.groupId ?? null,
+      taskId: source.taskId ?? null,
+      blob: image.blob,
+      mime: image.mime || 'image/png',
+      width: image.imageSize?.width ?? (Number(source.width) ? Number(source.width) * UPSCALE.factor : null),
+      height: image.imageSize?.height ?? (Number(source.height) ? Number(source.height) * UPSCALE.factor : null),
+      seed: source.seed ?? null,
+      sampIx: images.length > 1 ? offset : 0,
+      sampleCount: images.length,
+      model: source.model ?? null,
+      artistText: source.artistText ?? '',
+      artistSource: source.artistSource ?? 'none',
+      promptRaw: source.promptRaw ?? '',
+      promptPrefix: source.promptPrefix ?? '',
+      promptSubmitted: source.promptSubmitted ?? '',
+      negative: source.negative ?? '',
+      params: source.params ?? null,
+      qualityPresetId: source.qualityPresetId ?? null,
+      ucPresetId: source.ucPresetId ?? null,
+      modelMode: source.modelMode === 'furry' ? 'furry' : 'anime',
+      correlationId: response?.correlationId ?? null,
+      createdAt: Date.now(),
+      size: image.blob?.size ?? 0,
+      upscaledFrom: source.id,
+      upscale: {
+        model: UPSCALE.model,
+        factor: UPSCALE.factor,
+        declaredBlurSigma: UPSCALE.declaredBlurSigma,
+      },
+    };
+
+    ids.push(result.id);
+    const { removed } = await saveResult(result);
+    const removedSet = new Set(removed);
+    const selectedEvicted = Boolean(state.selectedResultId) && removedSet.has(state.selectedResultId);
+    state.results = [
+      result,
+      ...state.results.filter((item) => item.id !== result.id && !removedSet.has(item.id)),
+    ];
+    if (selectedEvicted) applyViewer({ type: 'selection-lost', results: state.results });
+    applyViewer({ type: 'result-added', result });
+  }
+
+  if (resultsView) resultsView.render();
+  if (shell) shell.render();
+  return ids;
+}
+
+/** 对一条已有结果做官方 4× 放大（POST /ai/upscale）；返回新结果 id 列表。 */
+async function upscaleResult(id) {
+  if (state.upscaling) throw new Error('已有一次放大正在进行，请稍候');
+  if (state.engineRunning) throw new Error('队列正在运行：等生成队列停下后再放大，避免同时发两个请求');
+  const source = state.results.find((item) => item.id === id) ?? null;
+  if (source?.upscaledFrom) throw new Error('这已经是一条放大结果，不再重复放大');
+  if (!source?.blob) throw new Error('这条结果没有本地图片数据，无法放大');
+
+  state.upscaling = true;
+  resultsView?.render();
+  try {
+    const response = await nai.upscale(source.blob);
+    const ids = await persistUpscaleResults(source, response);
+    if (ids.length === 0) throw new Error('放大没有返回图片');
+    toast(`已放大 ${ids.length} 张：原图保留，新结果已保存到历史`);
+    return { ids, count: ids.length };
+  } finally {
+    state.upscaling = false;
+    resultsView?.render();
+  }
 }
 
 /* ---------------- 初始化 ---------------- */
@@ -986,6 +1070,10 @@ function insertArtist(artist) {
 }
 
 async function startFresh() {
+  if (state.upscaling) {
+    setNotice({ type: 'error', text: '放大进行中：等它结束再开始队列（同一时间只发一个请求）。' });
+    return;
+  }
   const batch = state.batch;
   const total = totalTasks(batch);
   const images = countImages(batch);
@@ -1106,6 +1194,10 @@ async function rerunBatch() {
 }
 
 async function startOrResume() {
+  if (state.upscaling) {
+    toast('放大进行中：等它结束再开始队列（同一时间只发一个请求）');
+    return;
+  }
   if (!state.batch) return;
   const tasks = state.engineState?.tasks ?? state.tasks;
   const queued = tasks.some((task) => task.status === TaskStatus.queued);
@@ -1151,6 +1243,10 @@ function stopQueue() {
 }
 
 function retryFailed() {
+  if (state.upscaling) {
+    toast('放大进行中：等它结束再重试失败项');
+    return;
+  }
   const count = engine.retryFailed();
   if (count > 0) {
     toast(`已重新排队 ${count} 项失败任务`);
@@ -1159,6 +1255,10 @@ function retryFailed() {
 }
 
 function advanceOne() {
+  if (state.upscaling) {
+    toast('放大进行中：等它结束再手动推进');
+    return;
+  }
   void engine.advanceOnce();
 }
 
@@ -1312,6 +1412,7 @@ Object.assign(app.actions, {
   setViewerFollow,
   toggleViewerFollow,
   cloneResult,
+  upscaleResult,
   importFromPng,
   importArtistsFromPng,
   deleteResult,

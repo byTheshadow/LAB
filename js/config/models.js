@@ -17,6 +17,7 @@ export const OFFICIAL_BASE_URL = 'https://image.novelai.net';
 /** 端点路径（第三方反向代理通常保持同样的路径）。 */
 export const PATHS = {
   generateStream: '/ai/generate-image-stream',
+  upscale: '/ai/upscale',
   subscription: '/user/subscription',
 };
 

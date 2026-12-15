@@ -20,6 +20,7 @@ import {
   resultModelOptions,
 } from '../queue/results-filter.js';
 import { compareResults } from '../queue/results-compare.js';
+import { UPSCALE } from '../config/upscale.js';
 
 const urlCache = new Map();
 
@@ -300,6 +301,15 @@ export function createResultsView(app) {
       ['文件', `${result.mime ?? '—'} · ${formatBytes(result.size ?? result.blob?.size ?? 0)}`],
       ['批次 / 组 / 任务', `${result.batchId ?? '—'} / ${result.groupId ?? '—'} / ${result.taskId ?? '—'}`],
       ['correlation id', result.correlationId ?? '—'],
+      ...(result.upscaledFrom
+        ? [
+            [
+              '放大来源',
+              `结果 ${result.upscaledFrom} · ${result.upscale?.model ?? '—'} · ${result.upscale?.factor ?? 4}× · declared_blur_sigma ${result.upscale?.declaredBlurSigma ?? '—'}`,
+            ],
+          ]
+        : []),
+      ...(result.upscaledFrom ? [['说明', '这是放大后的派生图；原图与源记录仍在历史里。']] : []),
     ];
     const kv = h('dl', { class: 'kv' });
     for (const [key, value] of rows) {
@@ -344,6 +354,7 @@ export function createResultsView(app) {
     });
 
     const stealthNote = h('div', { class: 'hint', hidden: true });
+    const upscaleNote = h('div', { class: 'hint', hidden: true });
 
     const panel = h(
       'div',
@@ -378,32 +389,103 @@ export function createResultsView(app) {
           },
           '查 alpha LSB',
         ),
-        h(
-          'button',
-          {
-            class: 'btn ghost small',
-            type: 'button',
-            title: '新建 1 组 1 张的批次：继承 prompt / 负向 / 画师串 / 模型与参数，seed 用新的随机值',
-            onclick: async () => {
-              close();
-              await app.actions.cloneResult(result.id, 'copy');
-            },
-          },
-          '复制为新任务',
-        ),
-        h(
-          'button',
-          {
-            class: 'btn ghost small',
-            type: 'button',
-            title: '新建 1 组 1 张的批次：seed 与参数完全用这条结果的快照',
-            onclick: async () => {
-              close();
-              await app.actions.cloneResult(result.id, 'replay');
-            },
-          },
-          '按快照复跑',
-        ),
+        result.upscaledFrom
+          ? null
+          : h(
+              'button',
+              {
+                class: 'btn ghost small',
+                type: 'button',
+                disabled:
+                  Boolean(app.state.engineRunning || app.state.upscaling) ||
+                  !String(result.mime ?? 'image/png').startsWith('image/png'),
+                title: app.state.engineRunning
+                  ? '队列运行中：等生成队列停下后再放大，避免同时发两个请求'
+                  : app.state.upscaling
+                    ? '已有一次放大正在进行，请稍候'
+                    : !String(result.mime ?? 'image/png').startsWith('image/png')
+                      ? '放大只支持 PNG 结果'
+                      : '调用官方 /ai/upscale（V5 Curated，固定 4×）；可能消耗 Anlas，不显示金额',
+                onclick: async (event) => {
+                  const button = event.currentTarget;
+                  const ok = await openModal({
+                    title: 'AI 放大 4×？',
+                    body: h(
+                      'div',
+                      { class: 'stack', style: { gap: '6px' } },
+                      h(
+                        'div',
+                        { class: 'break' },
+                        '会调用官方 /ai/upscale（V5 Curated，固定 4×，不发送 scale 与尺寸参数），把这张图上传到当前 API 端点。',
+                      ),
+                      h(
+                        'div',
+                        { class: 'break' },
+                        '这可能消耗 Anlas；Opus 的免费额度是否覆盖以官方扣费为准，这里不显示金额；额度不足会返回 402。',
+                      ),
+                      h(
+                        'div',
+                        { class: 'break' },
+                        '原图与记录不会被覆盖，放大结果会作为新的一条保存在历史里。',
+                      ),
+                    ),
+                    confirmLabel: '开始放大',
+                  });
+                  if (!ok) return;
+                  if (button) {
+                    button.disabled = true;
+                    button.textContent = '放大中…';
+                  }
+                  upscaleNote.hidden = false;
+                  upscaleNote.className = 'hint';
+                  upscaleNote.textContent = '正在请求官方放大（V5 Curated 4×），可能要等几十秒…';
+                  try {
+                    const info = await app.actions.upscaleResult(result.id);
+                    close();
+                    if (info?.ids?.[0]) app.actions.selectResult(info.ids[0]);
+                  } catch (error) {
+                    if (button) {
+                      button.disabled = false;
+                      button.textContent = 'AI 放大 4×';
+                    }
+                    upscaleNote.className = 'error-text';
+                    const corr = error?.correlationId ? ` · correlation id ${error.correlationId}` : '';
+                    upscaleNote.textContent = `放大失败：${error?.message ?? error}${corr}`;
+                  }
+                },
+              },
+              'AI 放大 4×',
+            ),
+        result.upscaledFrom
+          ? null
+          : h(
+              'button',
+              {
+                class: 'btn ghost small',
+                type: 'button',
+                title: '新建 1 组 1 张的批次：继承 prompt / 负向 / 画师串 / 模型与参数，seed 用新的随机值',
+                onclick: async () => {
+                  close();
+                  await app.actions.cloneResult(result.id, 'copy');
+                },
+              },
+              '复制为新任务',
+            ),
+        result.upscaledFrom
+          ? null
+          : h(
+              'button',
+              {
+                class: 'btn ghost small',
+                type: 'button',
+                title: '新建 1 组 1 张的批次：seed 与参数完全用这条结果的快照',
+                onclick: async () => {
+                  close();
+                  await app.actions.cloneResult(result.id, 'replay');
+                },
+              },
+              '按快照复跑',
+            ),
         h(
           'button',
           {
@@ -431,6 +513,7 @@ export function createResultsView(app) {
         { class: 'hint' },
         '导出的是新文件 nai-<seed>_clean.png：同时清除 PNG 文本元数据和 NovelAI alpha LSB 隐式参数。可把下载文件拖进「查 PNG」或官方解析工具核对；页面上这张大图仍然是原图。',
       ),
+      upscaleNote,
       stealthNote,
     );
     overlay.appendChild(panel);
@@ -640,6 +723,9 @@ export function createResultsView(app) {
           { class: 'frame-chips' },
           h('span', { class: 'chip-float' }, app.state.modelLabel(result.model ?? '')),
           h('span', { class: 'chip-float mono' }, `seed ${result.seed ?? '—'}`),
+          result.upscale
+            ? h('span', { class: 'chip-float' }, `放大 ${result.upscale.factor ?? UPSCALE.factor}×`)
+            : null,
           app.state.viewerFollow === 'pinned' && result.id === app.state.selectedResultId
             ? h('span', { class: 'chip-float is-pinned', title: '已钉住：新结果不会抢画面' }, '已钉住')
             : null,
@@ -846,6 +932,7 @@ export function createResultsView(app) {
         'span',
         {},
         h('b', {}, app.state.modelLabel(result.model ?? '')),
+        result.upscale ? ` · 放大 ${result.upscale.factor ?? UPSCALE.factor}×` : '',
         ' · ',
         `${result.width ?? '?'}×${result.height ?? '?'}`,
         ' · ',
@@ -886,8 +973,10 @@ export function createResultsView(app) {
           {
             class: `film ${active ? 'is-on' : ''}`.trim(),
             type: 'button',
-            title: `seed ${result.seed} · ${app.state.modelLabel(result.model ?? '')} · ${formatDate(result.createdAt)}`,
-            'aria-label': `查看结果 seed ${result.seed}`,
+            title: `seed ${result.seed} · ${app.state.modelLabel(result.model ?? '')}${
+              result.upscale ? ` · 放大 ${result.upscale.factor ?? UPSCALE.factor}×` : ''
+            } · ${formatDate(result.createdAt)}`,
+            'aria-label': `查看结果 seed ${result.seed}${result.upscale ? '（放大）' : ''}`,
             'aria-pressed': active ? 'true' : 'false',
             onclick: () => app.actions.selectResult(result.id),
           },

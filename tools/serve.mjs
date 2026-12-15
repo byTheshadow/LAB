@@ -9,6 +9,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createZip } from '../js/image/zip.js';
 
 // 本文件位于 <项目根>/tools/，静态根目录默认取上一级。
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -260,6 +261,36 @@ function readBody(req, limit = 32 * 1024 * 1024) {
   });
 }
 
+/** 通用 multipart 表单解析（只在 mock 里用：取 image 字节与几个文本字段）。 */
+function parseMultipartFields(contentType, body) {
+  if (!/^multipart\/form-data/i.test(contentType || '')) return null;
+  const match = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType);
+  const boundary = match ? (match[1] || match[2]).trim() : '';
+  if (!boundary) return null;
+  const delimiter = Buffer.from(`--${boundary}`);
+  const fields = new Map();
+  let pos = body.indexOf(delimiter);
+  while (pos >= 0) {
+    const start = pos + delimiter.length;
+    if (body.subarray(start, start + 2).toString('latin1') === '--') break;
+    let headStart = start;
+    if (body[headStart] === 0x0d && body[headStart + 1] === 0x0a) headStart += 2;
+    else if (body[headStart] === 0x0a) headStart += 1;
+    const headEnd = body.indexOf('\r\n\r\n', headStart);
+    if (headEnd < 0) break;
+    const headersText = body.subarray(headStart, headEnd).toString('latin1');
+    const nameMatch = /(?:^|;)\s*name="([^"]*)"/i.exec(headersText);
+    const next = body.indexOf(delimiter, headEnd + 4);
+    if (next < 0) break;
+    let contentEnd = next;
+    if (body[contentEnd - 2] === 0x0d && body[contentEnd - 1] === 0x0a) contentEnd -= 2;
+    else if (body[contentEnd - 1] === 0x0a) contentEnd -= 1;
+    if (nameMatch) fields.set(nameMatch[1], body.subarray(headEnd + 4, contentEnd));
+    pos = next;
+  }
+  return fields;
+}
+
 function parseRequestPart(contentType, body) {
   if (!/^multipart\/form-data/i.test(contentType || '')) return null;
   const match = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType);
@@ -413,6 +444,44 @@ async function handleGenerate(req, res, url) {
   }
 }
 
+async function handleUpscale(req, res, url) {
+  if (req.method !== 'POST') return sendError(res, 405, 'method not allowed');
+  const fail = getFailStatus(req, url.searchParams);
+  if (fail) return sendFailure(req, res, fail);
+  let body;
+  try {
+    body = await readBody(req, 64 * 1024 * 1024);
+  } catch (err) {
+    if (!res.headersSent) sendError(res, err.statusCode || 400, 'bad request body');
+    return;
+  }
+  const fields = parseMultipartFields(req.headers['content-type'], body);
+  if (!fields) return sendJson(res, 400, { statusCode: 400, message: 'expected multipart/form-data' });
+  const image = fields.get('image');
+  const model = (fields.get('model') ?? Buffer.alloc(0)).toString('utf8');
+  const blur = (fields.get('declared_blur_sigma') ?? Buffer.alloc(0)).toString('utf8');
+  if (model !== 'nai-diffusion-5-curated') return sendError(res, 400, `unexpected model: ${model}`);
+  if (blur !== '0') return sendError(res, 400, `unexpected declared_blur_sigma: ${blur}`);
+  if (!image || image.length < 24 || image.readUInt32BE(0) !== 0x89504e47) {
+    return sendError(res, 400, 'expected PNG image');
+  }
+  const srcWidth = image.readUInt32BE(16);
+  const srcHeight = image.readUInt32BE(20);
+  const width = srcWidth * 4;
+  const height = srcHeight * 4;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width * height > 40_000_000) {
+    return sendError(res, 400, 'mock upscale target too large');
+  }
+  // 回一张真正 4× 的测试 PNG，包在 store ZIP（image.png）里，照官方响应形状来。
+  const png = renderPng(20261215, { width, height });
+  const zip = createZip([{ name: 'image.png', data: new Uint8Array(png) }]);
+  console.log(`[api] upscale ${srcWidth}x${srcHeight} -> ${width}x${height}`);
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Length', zip.length);
+  res.writeHead(200);
+  res.end(Buffer.from(zip));
+}
+
 async function handleProxy(req, res, url, root) {
   const rawUrl = url.searchParams.get('url');
   if (!rawUrl) return sendError(res, 400, 'missing proxy url parameter');
@@ -459,6 +528,7 @@ async function route(req, res, url, root) {
   if (url.pathname === '/__hold') return handleHold(req, res, url);
   if (url.pathname === '/user/subscription') return handleSubscription(req, res, url);
   if (url.pathname === '/ai/generate-image-stream') return handleGenerate(req, res, url);
+  if (url.pathname === '/ai/upscale') return handleUpscale(req, res, url);
   if (url.pathname === '/proxy') return handleProxy(req, res, url, root);
   return serveStatic(req, res, url, root);
 }

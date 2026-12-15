@@ -8,6 +8,8 @@
 import { PATHS } from '../config/models.js';
 import { resolveEndpoint, isOfficialBaseUrl, normalizeBaseUrl } from './endpoints.js';
 import { consumeImageStream, StreamError, sniffImageMime } from './stream.js';
+import { UPSCALE } from '../config/upscale.js';
+import { readZipEntries } from '../image/zip-read.js';
 
 const TIER_LABELS = { 0: 'Free', 1: 'Tablet', 2: 'Scroll', 3: 'Opus' };
 
@@ -302,6 +304,106 @@ export function createNaiClient(options) {
   }
 
   /**
+   * 独立放大（POST /ai/upscale，固定 4×）。
+   *
+   * 请求字段严格按官方 bundle：image（PNG Blob）/ model = nai-diffusion-5-curated /
+   * declared_blur_sigma = 0；不发送 width / height / scale。
+   * 响应是 ZIP，里面是 image*.png；这里只取 PNG，不引第三方解压库。
+   * @param {Blob} imageBlob
+   * @param {{ signal?: AbortSignal }} [options]
+   */
+  async function upscale(imageBlob, { signal } = {}) {
+    const { apiBaseUrl, proxyUrl, token } = readSettings();
+    assertToken(token);
+    if (!imageBlob || typeof imageBlob.arrayBuffer !== 'function' || !imageBlob.size) {
+      throw new NaiError('没有可放大的图片数据', { kind: 'input' });
+    }
+    const sourceBytes = new Uint8Array(await imageBlob.arrayBuffer());
+    if (!readPngSize(sourceBytes)) {
+      throw new NaiError('放大只支持 PNG 图片', { kind: 'input' });
+    }
+
+    const correlationId = createCorrelationId(random);
+    const url = resolveEndpoint({
+      baseUrl: apiBaseUrl,
+      proxyUrl,
+      path: PATHS.upscale,
+    });
+
+    const form = new FormData();
+    form.append('image', new Blob([sourceBytes], { type: 'image/png' }));
+    form.append('model', UPSCALE.model);
+    form.append('declared_blur_sigma', String(UPSCALE.declaredBlurSigma));
+
+    const response = await request(
+      url,
+      {
+        method: 'POST',
+        headers: authHeaders(token, correlationId),
+        body: form,
+        cache: 'no-store',
+        mode: 'cors',
+      },
+      signal,
+    );
+
+    if (!response.ok) {
+      const parsed = await parseErrorResponse(response);
+      const kind = parsed.kind ?? kindForStatus(response.status);
+      throw new NaiError(httpErrorMessage(response.status, parsed.bodyMessage), {
+        kind,
+        status: response.status,
+        correlationId,
+        detail: parsed.text,
+      });
+    }
+
+    let entries;
+    try {
+      entries = await readZipEntries(new Uint8Array(await response.arrayBuffer()));
+    } catch (error) {
+      throw new NaiError(`放大响应不是可读的 ZIP：${error?.message ?? error}`, {
+        kind: 'format',
+        status: response.status,
+        correlationId,
+        detail: String(error?.message ?? error),
+      });
+    }
+
+    const pngEntries = entries.filter((entry) => entry.name.startsWith('image') && entry.name.endsWith('.png'));
+    if (pngEntries.length === 0) {
+      throw new NaiError('放大响应的 ZIP 里没有 image*.png', {
+        kind: 'format',
+        status: response.status,
+        correlationId,
+      });
+    }
+
+    const images = pngEntries.map((entry) => {
+      const mime = sniffImageMime(entry.data) || 'image/png';
+      return {
+        blob: new Blob([entry.data], { type: mime }),
+        bytes: entry.data,
+        mime,
+        name: entry.name,
+        imageSize: readPngSize(entry.data),
+      };
+    });
+
+    return {
+      images,
+      blob: images[0].blob,
+      bytes: images[0].bytes,
+      mime: images[0].mime,
+      imageSize: images[0].imageSize,
+      correlationId,
+      viaProxy: Boolean(proxyUrl),
+      official: isOfficialBaseUrl(apiBaseUrl),
+      url,
+    };
+  }
+
+  /**
    * 发一次生成请求，读到 final 为止。
    * @param {object} payload buildRequest() 的结果
    * @param {{ signal?: AbortSignal, onEvent?: (event: object) => void }} [opts]
@@ -403,5 +505,5 @@ export function createNaiClient(options) {
     };
   }
 
-  return { testConnection, generate, readSettings };
+  return { testConnection, generate, upscale, readSettings };
 }

@@ -40,3 +40,5 @@ import './library-transfer.test.mjs';
 import './prompt-editor.test.mjs';
 import './results-filter.test.mjs';
 import './results-compare.test.mjs';
+import './zip-read.test.mjs';
+import './upscale.test.mjs';
