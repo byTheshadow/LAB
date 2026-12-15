@@ -13,7 +13,7 @@
  * 保证最终 `negative_prompt` 与快照一致。
  */
 
-import { getModel, UC_PREFIX } from '../config/models.js';
+import { getModel, UC_PREFIX, modelIdFromSource } from '../config/models.js';
 import { newId } from '../data/db.js';
 import { BatchStatus } from './engine.js';
 
@@ -158,5 +158,54 @@ export function batchFromResult(result, { mode = 'replay', id = newId, now = () 
       taskId: result.taskId ?? null,
       seed: result.seed ?? null,
     },
+  };
+}
+
+/**
+ * 把「查 PNG」读出的元数据合成一条 `result` 快照（供 `batchFromResult` 复用）。
+ *
+ * 图里存的是「已经拼好」的文本（质量词、UC 前缀都烤进去了），所以：
+ * - 质量档 / UC 档都设 `none`，prompt / 负向原样带入，重放时才不会二次拼词；
+ * - `seed` 取图里的值（缺失为 null，由调用方决定走 fixed 还是 random）；
+ * - 模型从 `Source` 文案反推（`modelIdFromSource`），反推不到用 `fallbackModelId`；
+ * - 不还原 n_samples / 透明 / 角色：导入的是「这一张」。
+ *
+ * 纯函数：不碰 DOM / IndexedDB。真正建批次是 `batchFromResult()` + 调用方切换。
+ */
+export function resultFromPngMetadata(meta, { fallbackModelId } = {}) {
+  const fields = meta?.fields ?? {};
+  const seed = Number.isInteger(fields.seed) && fields.seed >= 0 ? fields.seed : null;
+  const prompt = typeof fields.prompt === 'string' ? fields.prompt : '';
+  const negative = typeof fields.negative === 'string' ? fields.negative : '';
+
+  const params = {};
+  if (Number.isInteger(fields.width)) params.width = fields.width;
+  if (Number.isInteger(fields.height)) params.height = fields.height;
+  if (Number.isInteger(fields.steps)) params.steps = fields.steps;
+  if (Number.isFinite(fields.scale)) params.scale = fields.scale;
+  if (typeof fields.sampler === 'string' && fields.sampler) params.sampler = fields.sampler;
+  params.cfg_rescale = Number.isFinite(fields.cfgRescale) ? fields.cfgRescale : 0;
+  params.n_samples = 1;
+  params.qualityPresetId = 'none';
+  params.ucPresetId = 'none';
+  params.negative_prompt = negative;
+
+  const model = modelIdFromSource(meta?.source) ?? fallbackModelId ?? null;
+
+  return {
+    id: null,
+    batchId: null,
+    taskId: null,
+    model,
+    seed,
+    width: params.width ?? null,
+    height: params.height ?? null,
+    promptRaw: prompt,
+    promptSubmitted: prompt, // 仅用于 Furry 模式反推（是否以 `fur dataset, ` 开头）
+    promptPrefix: '',
+    negative,
+    artistText: '',
+    artistSource: 'none',
+    params,
   };
 }

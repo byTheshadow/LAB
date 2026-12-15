@@ -35,3 +35,4 @@ import './acceptance-errors.test.mjs';
 import './viewer-follow.test.mjs';
 import './prompt-prefix.test.mjs';
 import './group-copy.test.mjs';
+import './png-import.test.mjs';

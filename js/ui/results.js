@@ -533,7 +533,7 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
           class: 'btn ghost small',
           type: 'button',
           title: '解析任意 NovelAI PNG 的参数（本地读取，不上传）',
-          onclick: () => openPngViewer(),
+          onclick: () => openPngViewer(app),
         },
         '查 PNG',
       ),

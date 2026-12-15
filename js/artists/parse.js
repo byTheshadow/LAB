@@ -217,3 +217,68 @@ export function formatWeight(weight) {
   if (!Number.isFinite(weight) || Math.abs(weight - 1) < 1e-9) return '';
   return `×${Number(weight.toFixed(4))}`;
 }
+
+/* ---------------- 从整段 prompt 里识别 / 挖标签（2026-12-15「从图片导入」） ---------------- */
+
+/** 「挖空外貌」时留下的占位符：中文、显眼、不会和 `{}`/`[]` 权重语法撞。 */
+export const APPEARANCE_PLACEHOLDER = '【外貌】';
+
+/**
+ * 一个 tag 是不是「画师 tag」。两种写法：
+ * - `artist:xxx`（NAI 的 artist token）
+ * - `xxx (artist)`（Danbooru 式画师名）
+ * 都大小写不敏感。
+ */
+export function isArtistTag(text) {
+  const tag = String(text ?? '').trim();
+  if (!tag) return false;
+  return /^artist:/i.test(tag) || /\(artist\)$/i.test(tag);
+}
+
+/**
+ * 取出 prompt **开头**连续的一段画师 tag（含 `{artist:bar}`、`1.5::artist:foo::` 这种带权重的）。
+ * 遇到第一个非画师 tag（如 `1girl`、`solo`）就停；中间夹杂的画师 tag 不取。
+ *
+ * @returns {Array<{ label: string, original: string }>} label=剥掉权重的名字，original=原文切片（入库用原文）
+ */
+export function leadingArtistTags(text) {
+  const source = typeof text === 'string' ? text : '';
+  if (!source.trim()) return [];
+  const parsed = parseArtistString(source);
+  const out = [];
+  for (const token of parsed.tokens) {
+    if (!isArtistTag(token.text)) break;
+    out.push({
+      label: token.text,
+      original: source.slice(token.start, token.end).trim(),
+    });
+  }
+  return out;
+}
+
+/**
+ * 把 prompt 里指定的 tag 挖掉，换成**一个**占位符（放在第一个被挖位置）。
+ * 只按顶层逗号切（复用 splitTopLevel），其余 tag 的原文与顺序不变；连接符统一成 `, `。
+ */
+export function stripTagsFromPrompt(text, { remove = [], placeholder = APPEARANCE_PLACEHOLDER } = {}) {
+  const source = typeof text === 'string' ? text : '';
+  const removeSet = new Set(
+    (Array.isArray(remove) ? remove : []).map((item) => String(item ?? '').trim()).filter(Boolean),
+  );
+  if (removeSet.size === 0) return source;
+
+  const parts = [];
+  let inserted = false;
+  for (const [start, end] of splitTopLevel(source)) {
+    const raw = source.slice(start, end);
+    if (removeSet.has(raw.trim())) {
+      if (!inserted) {
+        parts.push(placeholder);
+        inserted = true;
+      }
+      continue;
+    }
+    parts.push(raw);
+  }
+  return parts.map((part) => part.trim()).filter(Boolean).join(', ');
+}

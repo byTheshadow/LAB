@@ -459,6 +459,34 @@ export function isModelAvailable(modelId) {
   return BY_ID.get(modelId)?.available === true;
 }
 
+/**
+ * 从 PNG 的 `Source` 文案反推模型 id（「从图片导入参数」用）。
+ *
+ * PNG 的 Comment JSON 里没有可靠的 model 字段，只有 `Source` 一行文案
+ * （如 `NovelAI Diffusion V5 Curated`）。这里做**尽力匹配**：关键词按优先级命中即返回；
+ * 命中到 V3 / Furry V3 等「未接入」的模型，或完全没匹配，一律返回 `null`，
+ * 由调用方回退到当前模型并提示——**不猜错模型**。
+ */
+const SOURCE_MODEL_HINTS = [
+  ['v4.5 curated', 'nai-diffusion-4-5-curated'],
+  ['v4.5', 'nai-diffusion-4-5-full'],
+  ['v4 curated', 'nai-diffusion-4-curated-preview'],
+  ['v4', 'nai-diffusion-4-full'],
+  ['v5 curated', 'nai-diffusion-5-curated'],
+  ['medium', 'nai-diffusion-5-full-medium'],
+  ['v5', 'nai-diffusion-5-full'],
+];
+
+export function modelIdFromSource(source) {
+  const text = String(source ?? '').toLowerCase();
+  if (!text.trim()) return null;
+  for (const [hint, id] of SOURCE_MODEL_HINTS) {
+    if (!text.includes(hint)) continue;
+    return isModelAvailable(id) ? id : null;
+  }
+  return null;
+}
+
 export function samplersFor(modelId) {
   const model = getModel(modelId);
   return SAMPLERS[model.samplerFamily] ?? [];

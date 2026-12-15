@@ -11,6 +11,7 @@ import {
   DEFAULT_MODEL_ID,
   LIMITS,
   withEffort,
+  modelIdFromSource,
 } from './config/models.js';
 import { buildRequest, PayloadError, validateShared } from './api/payload.js';
 import { normalizeBaseUrl, normalizeProxyUrl } from './api/endpoints.js';
@@ -19,7 +20,8 @@ import { QueueEngine, BatchStatus, TaskStatus, recoverInterrupted } from './queu
 import { expandTasks, artistPool, wardrobePool, cloneBatchDraft, countImages, samplesPerRequest } from './queue/plan.js';
 import { reduceViewer } from './queue/results-index.js';
 import { cloneGroupDraft, groupClipboardText } from './queue/group-copy.js';
-import { batchFromResult } from './queue/clone.js';
+import { batchFromResult, resultFromPngMetadata } from './queue/clone.js';
+import { stripTagsFromPrompt } from './artists/parse.js';
 import {
   openDb,
   newId,
@@ -662,6 +664,23 @@ async function cloneResult(resultId, mode = 'replay') {
     return;
   }
 
+  await activateDraft(draft, {
+    selectedResultId: result.id,
+    message:
+      kind === 'copy'
+        ? '已复制为新批次：开始后会用新的随机 seed'
+        : '已按快照新建批次：seed 与参数已锁定',
+  });
+}
+
+/**
+ * 停掉在跑的队列 → 落盘当前批次 → 切到新草稿批次并渲染。
+ * `cloneResult` / `importFromPng` 共用这一段「切批次」收尾，避免各写一份漂移。
+ * @param {object} draft 新批次草稿
+ * @param {{ message?: string|null, selectedResultId?: string|null }} [options]
+ *   `selectedResultId`：切过去后查看器显示哪条结果（cloneResult 显示来源图；importFromPng 传 null 显示空态）。
+ */
+async function activateDraft(draft, { message = null, selectedResultId = null } = {}) {
   if (engine.running) {
     engine.stop();
     await engine.waitForIdle();
@@ -671,8 +690,7 @@ async function cloneResult(resultId, mode = 'replay') {
 
   state.batch = draft;
   state.tasks = [];
-  // 新批次还没跑过：显示来源那张图，模式回到 auto，等新批次的图出来后自然接管。
-  state.selectedResultId = result.id;
+  state.selectedResultId = selectedResultId;
   state.viewerFollow = 'auto';
   state.selectedGroupId = draft.groups[0]?.id ?? null;
   state.rightTab = 'group';
@@ -690,11 +708,75 @@ async function cloneResult(resultId, mode = 'replay') {
   resultsView.render();
   shell.render();
 
-  toast(
-    kind === 'copy'
-      ? '已复制为新批次：开始后会用新的随机 seed'
-      : '已按快照新建批次：seed 与参数已锁定',
-  );
+  if (message) toast(message);
+}
+
+/**
+ * 「查 PNG → 导入到跑图区」（2026-12-15）。
+ * 把一张 PNG 的元数据合成快照 → `batchFromResult` 建成新批次（1 组 1 张，不自动开始）。
+ * `strip` = 用户勾选要挖掉的外貌 tag（换成 `【外貌】` 占位符）。
+ */
+async function importFromPng(meta, { strip = [] } = {}) {
+  const fields = meta?.fields ?? {};
+  const seedOk = Number.isInteger(fields.seed) && fields.seed >= 0 && fields.seed <= LIMITS.maxSeed;
+  const sourceModelId = modelIdFromSource(meta?.source);
+  const fallback = state.batch?.shared?.model ?? DEFAULT_MODEL_ID;
+
+  let snapshot;
+  try {
+    snapshot = resultFromPngMetadata(meta, { fallbackModelId: fallback });
+  } catch (error) {
+    setNotice({ type: 'error', text: error?.message ?? String(error) });
+    return;
+  }
+
+  const stripped = (Array.isArray(strip) ? strip : []).map((s) => String(s ?? '').trim()).filter(Boolean);
+  if (stripped.length > 0) {
+    snapshot.promptRaw = stripTagsFromPrompt(snapshot.promptRaw, { remove: stripped });
+    snapshot.promptSubmitted = snapshot.promptRaw;
+  }
+
+  let draft;
+  try {
+    draft = batchFromResult(snapshot, { mode: seedOk ? 'replay' : 'copy' });
+  } catch (error) {
+    setNotice({ type: 'error', text: error?.message ?? String(error) });
+    return;
+  }
+  draft.name = `导入 · seed ${seedOk ? fields.seed : '随机'}`;
+
+  const notes = [];
+  if (!sourceModelId) {
+    let label = fallback;
+    try {
+      label = getModel(fallback).label;
+    } catch {
+      /* 保底用 id */
+    }
+    notes.push(`模型没从图里读到，用了当前 ${label}`);
+  }
+  if (!seedOk) notes.push('seed 没读到，已设随机');
+
+  await activateDraft(draft, {
+    selectedResultId: null,
+    message: notes.length
+      ? `已从 PNG 导入为新批次（${notes.join('；')}）`
+      : '已从 PNG 导入为新批次（seed 与参数已锁定）',
+  });
+}
+
+/** 「查 PNG → 画师串入库」：把勾选的画师 tag 存成一条画师串。 */
+async function importArtistsFromPng(originals = [], seed = null) {
+  const text = (Array.isArray(originals) ? originals : [])
+    .map((s) => String(s ?? '').trim())
+    .filter(Boolean)
+    .join(', ');
+  if (!text) {
+    toast('没有选中的画师 tag');
+    return;
+  }
+  await saveLibraryItem('artists', { name: `从 PNG 导入 · seed ${seed ?? '—'}`, text });
+  toast(`已把画师串入库：${text.slice(0, 36)}${text.length > 36 ? '…' : ''}`);
 }
 
 /**
@@ -1230,6 +1312,8 @@ Object.assign(app.actions, {
   setViewerFollow,
   toggleViewerFollow,
   cloneResult,
+  importFromPng,
+  importArtistsFromPng,
   deleteResult,
   clearHistory,
   reloadLibrary,
