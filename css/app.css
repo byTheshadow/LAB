@@ -716,6 +716,104 @@ input[type="checkbox"] {
   color: var(--amber-ink);
 }
 
+/* 提示词编辑器工具条（§3.7 第 2 项）：撤销/重做、提示词库、全屏、重置、字数 */
+.prompt-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.prompt-editor-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.prompt-editor-head .spacer {
+  flex: 1;
+}
+
+.prompt-count {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.prompt-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.prompt-tools .btn.small {
+  padding: 2px 9px;
+}
+
+/* 全屏提示词编辑：容器级浮层，沿用弹窗的圆角 / 阴影 / 玻璃舞台，不新增颜色 */
+.prompt-full-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 72;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 22px;
+  background: rgba(246, 250, 255, 0.62);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+
+.prompt-full {
+  width: min(920px, 100%);
+  height: min(82vh, 760px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px 22px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #fff;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+}
+
+.prompt-full-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.prompt-full-head h2 {
+  font-size: var(--fs-xl);
+}
+
+.prompt-full-head .spacer,
+.prompt-full-foot .spacer {
+  flex: 1;
+}
+
+.prompt-full-area {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+}
+
+.prompt-full-hl {
+  max-height: 28%;
+  overflow: auto;
+}
+
+.prompt-full-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 /* 费用资格提示：只写资格，不写金额 */
 .billing-hint {
   display: flex;
@@ -1165,7 +1263,8 @@ input[type="range"]::-moz-range-thumb {
 .menu-layer {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  /* 菜单从全屏编辑器里打开时也要在最上面（全屏浮层 72 / 弹窗 70） */
+  z-index: 95;
 }
 
 .menu {

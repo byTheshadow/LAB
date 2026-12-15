@@ -37,3 +37,4 @@ import './prompt-prefix.test.mjs';
 import './group-copy.test.mjs';
 import './png-import.test.mjs';
 import './library-transfer.test.mjs';
+import './prompt-editor.test.mjs';

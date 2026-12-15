@@ -29,6 +29,10 @@ import { billingHint } from '../config/billing.js';
 import { artistPool, samplesPerRequest, countImages } from '../queue/plan.js';
 import { createArtistAnalysis } from './artist-analysis.js';
 import { createPromptHighlight } from './prompt-highlight.js';
+import { createPromptHistory } from './prompt-history.js';
+import { promptLibraryFor, insertPromptSnippet } from '../config/prompt-library.js';
+import { openContextMenu, isContextMenuOpen } from './context-menu.js';
+import { toast } from './shell.js';
 import { HELP, ucHelpFor, qualityHelpFor } from '../config/help.js';
 import { WARDROBE_FILTER_LABELS } from '../config/wardrobes.js';
 
@@ -56,6 +60,11 @@ function gridOptions() {
     }
   }
   return options;
+}
+
+function clipText(value, max = 16) {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+  return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
 export function createParamsView(app) {
@@ -91,6 +100,282 @@ export function createParamsView(app) {
     return countImages(batch());
   }
 
+  /* ---------------- 提示词编辑器（§3.7 第 2 项） ---------------- */
+
+  const histories = new Map();
+  let historyBatchId = null;
+
+  function historyFor(group, field) {
+    const currentBatch = batch();
+    if (historyBatchId !== (currentBatch?.id ?? null)) {
+      histories.clear();
+      historyBatchId = currentBatch?.id ?? null;
+    }
+    const read = () => (field === 'prompt' ? group.prompt ?? '' : group.negative ?? '');
+    const key = `${group.id}:${field}`;
+    let history = histories.get(key);
+    if (!history) {
+      history = createPromptHistory(read());
+      histories.set(key, history);
+    } else if (history.value !== read()) {
+      // 文本被外部直接改过（导入 / 恢复）：以当前文本为基准，清掉旧栈，避免撤销到不相关的状态。
+      history.reset(read());
+    }
+    return history;
+  }
+
+  function buildPromptField(group, { field, title, placeholder, rows, afterChange }) {
+    const isPrompt = field === 'prompt';
+    const readValue = () => (isPrompt ? group.prompt ?? '' : group.negative ?? '');
+    const writeValue = (text) => {
+      if (isPrompt) group.prompt = text;
+      else group.negative = text;
+    };
+    const history = historyFor(group, field);
+    const highlight = createPromptHighlight(readValue);
+    let fullSync = null;
+
+    const textarea = h('textarea', { rows, placeholder, 'aria-label': title });
+    textarea.value = history.value;
+
+    const count = h('span', { class: 'prompt-count' });
+    const undoBtn = h('button', { class: 'btn ghost small', type: 'button', title: '撤销（Ctrl+Z）', onclick: () => applyUndo() }, '撤销');
+    const redoBtn = h('button', { class: 'btn ghost small', type: 'button', title: '重做（Ctrl+Shift+Z / Ctrl+Y）', onclick: () => applyRedo() }, '重做');
+    const libraryBtn = h('button', { class: 'btn ghost small', type: 'button', title: '从提示词库追加词条', onclick: (event) => openLibraryMenu(event.currentTarget, textarea) }, '提示词库');
+    const fullBtn = h('button', { class: 'btn ghost small', type: 'button', title: '全屏编辑', onclick: () => openFullscreen() }, '全屏');
+    const resetBtn = h('button', { class: 'btn ghost small', type: 'button', title: '清空当前提示词（可撤销）', onclick: () => resetPrompt() }, '重置');
+
+    function syncMain() {
+      if (textarea.value !== history.value) textarea.value = history.value;
+      writeValue(history.value);
+      highlight.render();
+      count.textContent = `${history.value.length} 字`;
+      undoBtn.disabled = !history.canUndo();
+      redoBtn.disabled = !history.canRedo();
+      resetBtn.disabled = history.value.length === 0;
+      fullSync?.();
+    }
+
+    function commit(next, { coalesce = true } = {}) {
+      const before = history.value;
+      history.change(next, { coalesce });
+      if (history.value === before) return history.value;
+      syncMain();
+      afterChange?.();
+      return history.value;
+    }
+
+    function applyUndo() {
+      const before = history.value;
+      history.undo();
+      if (history.value === before) return history.value;
+      syncMain();
+      afterChange?.();
+      return history.value;
+    }
+
+    function applyRedo() {
+      const before = history.value;
+      history.redo();
+      if (history.value === before) return history.value;
+      syncMain();
+      afterChange?.();
+      return history.value;
+    }
+
+    function resetPrompt() {
+      if (history.value.length === 0) return;
+      commit('', { coalesce: false });
+      toast('已清空提示词，可点「撤销」恢复');
+    }
+
+    function handleKeydown(event) {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = String(event.key ?? '').toLowerCase();
+      if (key === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) applyRedo();
+        else applyUndo();
+      } else if (key === 'y') {
+        event.preventDefault();
+        applyRedo();
+      }
+    }
+
+    function openLibraryMenu(anchor, focusTarget) {
+      const polarity = isPrompt ? 'positive' : 'negative';
+      const items = promptLibraryFor(polarity).map((snippet) => ({
+        label: snippet.name,
+        hint: clipText(snippet.text, 16),
+        onSelect: () => {
+          commit(insertPromptSnippet(history.value, snippet.text), { coalesce: false });
+          focusTarget?.focus?.();
+        },
+      }));
+
+      // 用户自己的固定标签库也出现在同一个菜单里，方便直接追加。
+      const fragments = app.state.library?.fragments ?? [];
+      items.push({ divider: true });
+      let fragmentCount = 0;
+      for (const fragment of fragments) {
+        const text = (fragment.tags ?? []).join(', ').trim();
+        if (!text) continue;
+        fragmentCount += 1;
+        items.push({
+          label: fragment.name || '未命名标签',
+          hint: clipText(text, 16),
+          onSelect: () => {
+            commit(insertPromptSnippet(history.value, text), { coalesce: false });
+            focusTarget?.focus?.();
+          },
+        });
+      }
+      if (fragmentCount === 0) {
+        items.push({ label: '固定标签库为空（去库页添加）', disabled: true, onSelect: () => {} });
+      }
+
+      const rect = anchor.getBoundingClientRect();
+      openContextMenu({
+        x: rect.left,
+        y: rect.bottom + 6,
+        title: `提示词库 · ${isPrompt ? '正向' : '负向'}（追加到末尾）`,
+        items,
+        trigger: anchor,
+      });
+    }
+
+    function openFullscreen() {
+      const area = h('textarea', {
+        class: 'prompt-full-area',
+        rows: 12,
+        placeholder,
+        'aria-label': `${title}（全屏）`,
+      });
+      area.value = history.value;
+      const fullCount = h('span', { class: 'prompt-count' });
+      const fullHighlight = createPromptHighlight(() => history.value);
+      const fullUndo = h('button', { class: 'btn ghost small', type: 'button', title: '撤销（Ctrl+Z）', onclick: () => applyUndo() }, '撤销');
+      const fullRedo = h('button', { class: 'btn ghost small', type: 'button', title: '重做（Ctrl+Shift+Z / Ctrl+Y）', onclick: () => applyRedo() }, '重做');
+      const fullLibrary = h('button', {
+        class: 'btn ghost small',
+        type: 'button',
+        onclick: (event) => openLibraryMenu(event.currentTarget, area),
+      }, '提示词库');
+
+      let closed = false;
+      let overlay = null;
+
+      function syncFull() {
+        if (area.value !== history.value) area.value = history.value;
+        fullCount.textContent = `${history.value.length} 字`;
+        fullHighlight.render();
+        fullUndo.disabled = !history.canUndo();
+        fullRedo.disabled = !history.canRedo();
+      }
+      fullSync = syncFull;
+
+      function close() {
+        if (closed) return;
+        closed = true;
+        document.removeEventListener('keydown', onKey, true);
+        overlay.remove();
+        fullSync = null;
+        textarea.focus?.();
+      }
+
+      function onKey(event) {
+        // 词条库菜单打开时，Esc / Tab 由菜单自己处理；否则 Esc 会连同全屏一起关掉。
+        if (isContextMenuOpen()) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          close();
+          return;
+        }
+        if (event.key !== 'Tab') return;
+        const focusable = [...panel.querySelectorAll('button:not([disabled]), textarea, input, select, a[href]')];
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const activeEl = document.activeElement;
+        if (event.shiftKey && (activeEl === first || !panel.contains(activeEl))) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && (activeEl === last || !panel.contains(activeEl))) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+
+      const panel = h(
+        'div',
+        { class: 'prompt-full', role: 'dialog', 'aria-modal': 'true', 'aria-label': `${title}（全屏）` },
+        h(
+          'div',
+          { class: 'prompt-full-head' },
+          h('h2', {}, title),
+          fullCount,
+          h('div', { class: 'spacer' }),
+          fullUndo,
+          fullRedo,
+          fullLibrary,
+        ),
+        area,
+        h('div', { class: 'prompt-full-hl' }, fullHighlight.el),
+        h(
+          'div',
+          { class: 'prompt-full-foot' },
+          h('span', { class: 'hint' }, '改动即时保存；Esc 关闭；Ctrl+Z / Ctrl+Shift+Z 或 Ctrl+Y 撤销 / 重做'),
+          h('div', { class: 'spacer' }),
+          h('button', { class: 'btn pri', type: 'button', onclick: () => close() }, '完成'),
+        ),
+      );
+      overlay = h(
+        'div',
+        {
+          class: 'prompt-full-backdrop',
+          onclick: (event) => {
+            if (event.target === overlay) close();
+          },
+        },
+        panel,
+      );
+
+      document.addEventListener('keydown', onKey, true);
+      document.body.appendChild(overlay);
+      area.addEventListener('input', () => commit(area.value, { coalesce: true }));
+      area.addEventListener('keydown', handleKeydown);
+      syncFull();
+      area.focus();
+    }
+
+    textarea.addEventListener('input', (event) => {
+      commit(event.target.value, { coalesce: true });
+    });
+    textarea.addEventListener('keydown', handleKeydown);
+
+    syncMain();
+
+    return h(
+      'div',
+      { class: 'prompt-editor' },
+      h(
+        'div',
+        { class: 'prompt-editor-head' },
+        h('label', { class: 'field-label' }, title),
+        h('div', { class: 'spacer' }),
+        count,
+      ),
+      h('div', { class: 'prompt-tools' }, undoBtn, redoBtn, libraryBtn, fullBtn, resetBtn),
+      textarea,
+      h(
+        'details',
+        { class: 'hl-details' },
+        h('summary', {}, '语法高亮（只读）'),
+        highlight.el,
+      ),
+    );
+  }
+
   /* ---------------- 本组 ---------------- */
 
   function buildGroupEditor(group) {
@@ -111,62 +396,24 @@ export function createParamsView(app) {
       ),
     );
 
-    const prompt = h(
-      'textarea',
-      {
-        rows: 5,
-        placeholder: '正向 prompt。全局词与画师串会作为前缀，质量词自动追加。',
-        oninput: (event) => {
-          group.prompt = event.target.value;
-          promptHighlight.render();
-          touchBatch();
-        },
-      },
-      group.prompt ?? '',
-    );
-    const promptHighlight = createPromptHighlight(() => group.prompt ?? '');
     wrapper.appendChild(
-      h(
-        'div',
-        { class: 'stack', style: { gap: '4px' } },
-        h('label', { class: 'field-label' }, '正向提示词'),
-        prompt,
-        h(
-          'details',
-          { class: 'hl-details' },
-          h('summary', {}, '语法高亮（只读）'),
-          promptHighlight.el,
-        ),
-      ),
+      buildPromptField(group, {
+        field: 'prompt',
+        title: '正向提示词',
+        placeholder: '正向 prompt。全局词与画师串会作为前缀，质量词自动追加。',
+        rows: 5,
+        afterChange: touchBatch,
+      }),
     );
 
-    const negative = h(
-      'textarea',
-      {
-        rows: 2,
-        placeholder: '负向 prompt。UC 前缀会自动拼在前面。',
-        oninput: (event) => {
-          group.negative = event.target.value;
-          negativeHighlight.render();
-          app.actions.scheduleDraftSave();
-        },
-      },
-      group.negative ?? '',
-    );
-    const negativeHighlight = createPromptHighlight(() => group.negative ?? '');
     wrapper.appendChild(
-      h(
-        'div',
-        { class: 'stack', style: { gap: '4px' } },
-        h('label', { class: 'field-label' }, '负向提示词'),
-        negative,
-        h(
-          'details',
-          { class: 'hl-details' },
-          h('summary', {}, '语法高亮（只读）'),
-          negativeHighlight.el,
-        ),
-      ),
+      buildPromptField(group, {
+        field: 'negative',
+        title: '负向提示词',
+        placeholder: '负向 prompt。UC 前缀会自动拼在前面。',
+        rows: 2,
+        afterChange: () => app.actions.scheduleDraftSave(),
+      }),
     );
 
     // 张数
