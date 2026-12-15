@@ -2589,6 +2589,23 @@ input[type="range"]::-moz-range-thumb {
   max-height: 220px;
 }
 
+.download-choice-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.download-choice-note strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 /* PNG 查看器 */
 .png-drop {
   display: flex;

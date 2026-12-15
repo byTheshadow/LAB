@@ -113,6 +113,57 @@ async function downloadCleanCopy(result) {
   }
 }
 
+function downloadOriginal(result) {
+  if (!result?.blob) {
+    toast('这条结果没有可下载的图片数据。');
+    return;
+  }
+  const name = `nai-${result.seed ?? 'image'}.png`;
+  const link = h('a', { href: urlFor(result), download: name });
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  toast(`已下载 ${name}：保留原图元数据`);
+}
+
+/** 单张下载统一入口：让用户在原图与清洁副本之间做一次明确选择。 */
+function openDownloadOptions(result) {
+  const body = h(
+    'div',
+    { class: 'stack download-choice' },
+    h('p', { class: 'break' }, '选择下载版本。原图会保留 PNG 元数据；清洁副本会移除提示词等附加数据。'),
+    h(
+      'div',
+      { class: 'download-choice-note' },
+      h('strong', {}, '清洁副本会保留什么？'),
+      h('span', {}, '保留图片像素、尺寸与透明度；移除 PNG 文本元数据和 NovelAI alpha LSB 隐式参数。'),
+    ),
+  );
+  openDialog({
+    title: '下载图片',
+    body,
+    width: 'min(520px, 96vw)',
+    actions: [
+      {
+        label: '下载原图',
+        className: 'ghost',
+        onClick: (close) => {
+          close();
+          downloadOriginal(result);
+        },
+      },
+      {
+        label: '下载清洁副本',
+        className: 'pri',
+        onClick: (close) => {
+          close();
+          void downloadCleanCopy(result);
+        },
+      },
+    ],
+  });
+}
+
 /**
  * 查 alpha LSB（§3.4 第 7 项）：回答「这张图到底带不带 stealth_pngcomp」。
  * 只读，不改图、不下载、不动记录。
@@ -318,9 +369,14 @@ export function createResultsView(app) {
     }
 
     const download = h(
-      'a',
-      { class: 'btn ghost small', href: urlFor(result), download: `nai-${result.seed ?? 'image'}.png` },
-      '下载原图',
+      'button',
+      {
+        class: 'btn ghost small',
+        type: 'button',
+        title: '选择下载原图，或下载移除 PNG 附加数据的清洁副本',
+        onclick: () => openDownloadOptions(result),
+      },
+      '下载图片',
     );
 
     const body = h(
@@ -842,8 +898,13 @@ export function createResultsView(app) {
       );
       row.appendChild(
         h(
-          'a',
-          { class: 'btn ghost small', href: urlFor(result), download: `nai-${result.seed ?? 'image'}.png` },
+          'button',
+          {
+            class: 'btn ghost small',
+            type: 'button',
+            title: '选择下载原图，或下载移除 PNG 附加数据的清洁副本',
+            onclick: () => openDownloadOptions(result),
+          },
           icon(ICONS.download, { size: 13 }),
           '下载',
         ),

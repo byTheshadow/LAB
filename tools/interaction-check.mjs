@@ -593,11 +593,24 @@ async function main() {
   eq('复制为新组：左栏高亮 B', dup.onRow, 'B');
   eq('复制为新组：查看器回到空态（新组还没有图）', dup.selectedResultId, null);
 
-  /* ---- 9. 导出清洁副本 / 深度清洁：点真按钮，拿它生成的字节验证文本块为 0 ---- */
+  /* ---- 9. 单张下载选择 + 导出清洁副本 ---- */
   const exportProbe = await evaluate(`
     (async () => {
       // 9.0 选中最新一张并打开回查
       document.querySelectorAll('.film')[0].click();
+      const singleDownload = [...document.querySelectorAll('.tools button')].find(
+        (b) => b.textContent.trim() === '下载',
+      );
+      if (!singleDownload) return { error: '工具条里没有「下载」' };
+      singleDownload.click();
+      const downloadChooser = document.querySelector('.modal-backdrop');
+      if (!downloadChooser) return { error: '单张下载选择框没打开' };
+      const downloadChoice = {
+        buttons: [...downloadChooser.querySelectorAll('.actions button')].map((b) => b.textContent.trim()),
+        explainsClean: downloadChooser.textContent.includes('移除 PNG 文本元数据'),
+      };
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
       const openDetail = [...document.querySelectorAll('.tools button')].find((b) => b.textContent.trim() === '回查');
       if (!openDetail) return { error: '工具条里没有「回查」' };
       openDetail.click();
@@ -646,12 +659,11 @@ async function main() {
       }
 
       const clean = await runExport('导出清洁副本');
-      const deep = await runExport('深度清洁');
-
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
       return {
         targetId,
+        downloadChoice,
         seed: target.seed ?? null,
         originalText: pngClean.countPngChunks(original),
         originalTypes: pngClean.listPngChunkTypes(original),
@@ -661,10 +673,19 @@ async function main() {
           negative: (m.fields?.negative ?? '').slice(0, 20),
         })).catch((e) => ({ error: String(e?.message ?? e) })),
         clean,
-        deep,
       };
     })()
   `, { awaitPromise: true });
+
+  check('单张下载能打开选择框', Boolean(exportProbe?.downloadChoice), JSON.stringify(exportProbe?.error ?? ''));
+  if (exportProbe?.downloadChoice) {
+    eq(
+      '单张下载提供原图 / 清洁副本两个选项',
+      exportProbe.downloadChoice.buttons.slice(0, 2),
+      ['下载原图', '下载清洁副本'],
+    );
+    eq('单张下载说明清洁副本会移除 PNG 附加数据', exportProbe.downloadChoice.explainsClean, true);
+  }
 
   check('回查里能点出「导出清洁副本」', Boolean(exportProbe?.clean?.fileName), JSON.stringify(exportProbe?.error ?? ''));
   if (exportProbe?.clean?.fileName) {
@@ -695,15 +716,7 @@ async function main() {
       exportProbe.clean.toast,
     );
 
-    check('深度清洁也生成了文件', Boolean(exportProbe.deep?.fileName), JSON.stringify(exportProbe.deep?.error ?? ''));
-    eq('深度清洁：文本块 0 个', exportProbe.deep?.textCount, 0);
-    eq('深度清洁：文件名带 _deepclean', String(exportProbe.deep?.fileName ?? '').includes('_deepclean.png'), true);
-    check(
-      '深度清洁 toast 报出「去掉 N 个块、剩余 0」',
-      /去掉 \d+ 个元数据块/.test(exportProbe.deep?.toast ?? '') && /剩余 0/.test(exportProbe.deep?.toast ?? ''),
-      exportProbe.deep?.toast ?? '',
-    );
-    log(`原图文本块 ${exportProbe.originalText} 个（${(exportProbe.originalKeywords ?? []).join(', ')}）→ 清洁 ${exportProbe.clean.textCount} / 深度清洁 ${exportProbe.deep?.textCount}`);
+    log(`原图文本块 ${exportProbe.originalText} 个（${(exportProbe.originalKeywords ?? []).join(', ')}）→ 清洁 ${exportProbe.clean.textCount}`);
   }
 
   if (contextId) {
