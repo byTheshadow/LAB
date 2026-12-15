@@ -11,6 +11,14 @@ import { cleanPngBlob, cleanFileName, countPngChunks } from '../image/png-clean.
 import { STEALTH_MARKER, detectStealthPngComp } from '../image/png-alpha.js';
 import { openBatchDownload } from './batch-download.js';
 import { openPngViewer } from './png-viewer.js';
+import {
+  RESULT_DATE_RANGES,
+  emptyResultFilter,
+  filterResults,
+  isFilterActive,
+  resultGroupOptions,
+  resultModelOptions,
+} from '../queue/results-filter.js';
 
 const urlCache = new Map();
 
@@ -134,12 +142,65 @@ async function checkAlphaLsb(result, note) {
   }
 }
 
-export function createResultsView(app) {  const root = h('div', { class: 'stage-view' });
+export function createResultsView(app) {
+  const root = h('div', { class: 'stage-view' });
   const viewer = h('div', { class: 'viewer' });
   const tools = h('div', { class: 'tools' });
   const meta = h('div', { class: 'meta' });
   const film = h('div', { class: 'filmstrip' });
-  root.append(viewer, tools, meta, film);
+
+  /* ---- 结果筛选 / 搜索（§3.7 第 3 项） ---- */
+  const filter = emptyResultFilter();
+  const filterBar = h('div', { class: 'result-filters' });
+  const searchInput = h('input', {
+    type: 'search',
+    class: 'result-search',
+    placeholder: '搜索 seed / 提示词…',
+    'aria-label': '搜索结果（seed / 提示词）',
+    oninput: (event) => {
+      filter.query = event.target.value;
+      applyFilterChange();
+    },
+  });
+  const groupSelect = h('select', {
+    'aria-label': '按组筛选',
+    onchange: (event) => {
+      filter.group = event.target.value;
+      applyFilterChange();
+    },
+  });
+  const modelSelect = h('select', {
+    'aria-label': '按模型筛选',
+    onchange: (event) => {
+      filter.model = event.target.value;
+      applyFilterChange();
+    },
+  });
+  const dateSelect = h('select', {
+    'aria-label': '按日期筛选',
+    onchange: (event) => {
+      filter.date = event.target.value;
+      applyFilterChange();
+    },
+  });
+  for (const item of RESULT_DATE_RANGES) {
+    dateSelect.appendChild(h('option', { value: item.value }, item.label));
+  }
+  const clearFilterButton = h(
+    'button',
+    {
+      class: 'btn ghost small',
+      type: 'button',
+      onclick: () => {
+        Object.assign(filter, emptyResultFilter());
+        applyFilterChange();
+      },
+    },
+    '清除筛选',
+  );
+  const filterCount = h('span', { class: 'hint result-filter-count' });
+  filterBar.append(searchInput, groupSelect, modelSelect, dateSelect, clearFilterButton, filterCount);
+  root.append(viewer, tools, meta, filterBar, film);
 
   let lastFrameKey = '';
 
@@ -147,8 +208,72 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
     return app.state.results ?? [];
   }
 
+  function filtered() {
+    return filterResults(results(), filter, { now: Date.now() });
+  }
+
+  function syncSelect(select, options, value) {
+    const signature = options.map((item) => `${item.value}\u0000${item.label}`).join('\u0001');
+    if (select.dataset.optionsSig !== signature) {
+      select.replaceChildren(...options.map((item) => h('option', { value: item.value }, item.label)));
+      select.dataset.optionsSig = signature;
+    }
+    if (select.value !== value) select.value = value;
+  }
+
+  /** 刷新下拉可选项；已经不存在的结果（例如那条图被删了）对应的筛选值退回「全部」。 */
+  function refreshFilters() {
+    const all = results();
+    const groupOptions = [
+      { value: 'all', label: '全部组' },
+      ...resultGroupOptions(all, app.state.batches ?? []),
+    ];
+    const modelOptions = [
+      { value: 'all', label: '全部模型' },
+      ...resultModelOptions(all, (model) => app.state.modelLabel?.(model) || model || '未知模型'),
+    ];
+    if (filter.group !== 'all' && !groupOptions.some((item) => item.value === filter.group)) filter.group = 'all';
+    if (filter.model !== 'all' && !modelOptions.some((item) => item.value === filter.model)) filter.model = 'all';
+    if (filter.date !== 'all' && !RESULT_DATE_RANGES.some((item) => item.value === filter.date)) filter.date = 'all';
+
+    syncSelect(groupSelect, groupOptions, filter.group);
+    syncSelect(modelSelect, modelOptions, filter.model);
+    if (dateSelect.value !== filter.date) dateSelect.value = filter.date;
+    if (searchInput.value !== filter.query) searchInput.value = filter.query;
+  }
+
+  function syncFilterChrome() {
+    const all = results();
+    const matched = filtered();
+    filterBar.hidden = all.length === 0;
+    filterCount.textContent = isFilterActive(filter)
+      ? `筛选中 · ${matched.length} / ${all.length} 张`
+      : `共 ${all.length} 张`;
+    clearFilterButton.disabled = !isFilterActive(filter);
+  }
+
+  function applyFilterChange() {
+    // 钉住的图被筛掉了：改钉到当前筛选里最新的那张，避免「显示的是回退项、状态却还是钉住」。
+    if (app.state.viewerFollow === 'pinned' && isFilterActive(filter)) {
+      const matched = filtered();
+      if (matched.length > 0 && !matched.some((item) => item.id === app.state.selectedResultId)) {
+        app.actions.selectResult(matched[0].id);
+        return;
+      }
+    }
+    render();
+  }
+
   function selected() {
-    return results().find((item) => item.id === app.state.selectedResultId) ?? null;
+    const id = app.state.selectedResultId;
+    const direct = id ? results().find((item) => item.id === id) ?? null : null;
+    if (!isFilterActive(filter)) return direct;
+    const matched = filtered();
+    if (matched.length === 0) return null;
+    const byId = id ? matched.find((item) => item.id === id) ?? null : null;
+    if (byId) return byId;
+    if (!direct) return null; // 选中的组本来就没跑过：保持空态，不拿别组的图顶上
+    return matched[0]; // 当前选中的图被筛掉了：显示筛选里最新的一张
   }
 
   function sendingTask() {
@@ -375,7 +500,7 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
           { class: 'frame-chips' },
           h('span', { class: 'chip-float' }, app.state.modelLabel(result.model ?? '')),
           h('span', { class: 'chip-float mono' }, `seed ${result.seed ?? '—'}`),
-          app.state.viewerFollow === 'pinned'
+          app.state.viewerFollow === 'pinned' && result.id === app.state.selectedResultId
             ? h('span', { class: 'chip-float is-pinned', title: '已钉住：新结果不会抢画面' }, '已钉住')
             : null,
         ),
@@ -393,6 +518,7 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
       return frame;
     }
 
+    const noMatch = results().length > 0 && isFilterActive(filter) && filtered().length === 0;
     return h(
       'div',
       { class: 'frame' },
@@ -400,15 +526,22 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
         'div',
         { class: 'viewer-empty' },
         brandEmptyArt(),
-        h('strong', {}, '还没有画面'),
-        h('p', {}, '左边选一组，右栏写 prompt；点「开始」后第一张会在这里亮起来。'),
+        h('strong', {}, noMatch ? '没有符合筛选的结果' : '还没有画面'),
+        h(
+          'p',
+          {},
+          noMatch
+            ? '试试放宽或清除筛选，或换一个搜索词。'
+            : '左边选一组，右栏写 prompt；点「开始」后第一张会在这里亮起来。',
+        ),
       ),
     );
   }
 
   function buildTools() {
     const result = selected();
-    const list = results();
+    const list = filtered();
+    const all = results();
     const index = result ? list.findIndex((item) => item.id === result.id) : -1;
     const auto = app.state.viewerFollow !== 'pinned';
 
@@ -455,7 +588,16 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
           title: auto
             ? '跟随最新：新完成的图会自动显示。点一下钉住当前这张。'
             : '已钉住当前这张，新结果不再抢画面。点一下恢复跟随最新。',
-          onclick: () => app.actions.toggleViewerFollow(),
+          onclick: () => {
+            if (!auto) {
+              app.actions.toggleViewerFollow();
+              return;
+            }
+            // 筛选生效时 state 里选中的可能是一张被筛掉的图；钉住「实际显示的那张」才对。
+            const shown = selected();
+            if (shown) app.actions.selectResult(shown.id);
+            else app.actions.toggleViewerFollow();
+          },
         },
         auto ? '跟随最新' : '已钉住',
       ),
@@ -515,11 +657,11 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
         {
           class: 'btn ghost small',
           type: 'button',
-          disabled: list.length === 0,
+          disabled: all.length === 0,
           title: '把结果打包成 ZIP 下载（可选原图 / 清洁副本）',
           onclick: () =>
             openBatchDownload({
-              results: list,
+              results: all,
               currentBatchId: app.state.batch?.id ?? null,
             }),
         },
@@ -562,25 +704,34 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
     if (live) {
       return h('span', {}, h('b', {}, '正在生成'), ` · ${live.artistText || '无画师串'} · seed ${live.seed ?? '—'}`);
     }
+    if (isFilterActive(filter) && results().length > 0 && filtered().length === 0) {
+      return h('span', {}, '没有符合当前筛选的结果。');
+    }
     return h('span', {}, '选择一张结果，或开始一批新的生成。');
   }
 
   function buildFilm() {
     clear(film);
-    const list = results();
-    if (list.length === 0) {
+    const all = results();
+    const list = filtered();
+    if (all.length === 0) {
       film.appendChild(h('span', { class: 'film-empty' }, '结果会按完成顺序排在这里。'));
       return;
     }
+    if (list.length === 0) {
+      film.appendChild(h('span', { class: 'film-empty' }, '没有符合筛选的结果。'));
+      return;
+    }
+    const current = selected();
     for (const result of list) {
-      const active = result.id === app.state.selectedResultId;
+      const active = result.id === current?.id;
       film.appendChild(
         h(
           'button',
           {
             class: `film ${active ? 'is-on' : ''}`.trim(),
             type: 'button',
-            title: `seed ${result.seed} · ${formatDate(result.createdAt)}`,
+            title: `seed ${result.seed} · ${app.state.modelLabel(result.model ?? '')} · ${formatDate(result.createdAt)}`,
             'aria-label': `查看结果 seed ${result.seed}`,
             'aria-pressed': active ? 'true' : 'false',
             onclick: () => app.actions.selectResult(result.id),
@@ -602,8 +753,10 @@ export function createResultsView(app) {  const root = h('div', { class: 'stage-
 
   function render() {
     pruneUrls(results());
+    refreshFilters();
     renderViewer();
     buildFilm();
+    syncFilterChrome();
   }
 
   return { el: root, render, renderViewer };

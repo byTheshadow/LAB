@@ -1865,6 +1865,32 @@ input[type="range"]::-moz-range-thumb {
   font-weight: 500;
 }
 
+/* 结果筛选 / 搜索（§3.7 第 3 项）：胶片上方一行，窄屏自动换行 */
+.result-filters {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 18px 2px;
+}
+
+.result-filters input[type='search'] {
+  flex: 1 1 170px;
+  width: auto;
+  min-width: 120px;
+}
+
+.result-filters select {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 200px;
+}
+
+.result-filter-count {
+  white-space: nowrap;
+}
+
 /* 结果胶片 */
 .filmstrip {
   flex: none;
