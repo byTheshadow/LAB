@@ -8,6 +8,13 @@ import { h, clear, field, icon, ICONS, formatDate } from './dom.js';
 import { openModal, toast } from './shell.js';
 import { createArtistAnalysis } from './artist-analysis.js';
 import { WARDROBE_GENDER_LABELS } from '../config/wardrobes.js';
+import {
+  LIBRARY_TYPES,
+  LIBRARY_TYPE_LABELS,
+  libraryExportFileName,
+  parseLibraryPayload,
+  serializeLibraryExport,
+} from '../data/library-transfer.js';
 
 const TABS = [
   { id: 'artists', label: '画师串', store: 'artists' },
@@ -344,7 +351,41 @@ export function createLibraryView(app) {
     return slot;
   }
 
-  function buildImportControls() {
+  function downloadJson(text, name) {
+    const blob = new Blob([text], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = h('a', { href: url, download: name });
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  function exportLibrary() {
+    const library = app.state.library ?? {};
+    const total = LIBRARY_TYPES.reduce((n, type) => n + (Array.isArray(library[type]) ? library[type].length : 0), 0);
+    if (total === 0) {
+      toast('库里还没有可导出的条目');
+      return;
+    }
+    const name = libraryExportFileName();
+    downloadJson(serializeLibraryExport(library), name);
+    toast(`已导出 ${name}：共 ${total} 条（四类库全部）；导入时按 id / 内容去重`);
+  }
+
+  function summarizeImport(result) {
+    const addedDetail = LIBRARY_TYPES.filter((type) => result[type]?.added > 0)
+      .map((type) => `${LIBRARY_TYPE_LABELS[type]} ${result[type].added}`)
+      .join('、');
+    const parts = [];
+    if (result.added > 0) parts.push(`已导入 ${result.added} 条${addedDetail ? `（${addedDetail}）` : ''}`);
+    else parts.push('没有新增条目');
+    if (result.skipped > 0) parts.push(`跳过重复 ${result.skipped} 条`);
+    if (result.invalid > 0) parts.push(`跳过无法识别 ${result.invalid} 条`);
+    return parts.join('，');
+  }
+
+  function buildTransferControls() {
     const input = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
     input.addEventListener('change', async () => {
       const file = input.files?.[0];
@@ -352,18 +393,14 @@ export function createLibraryView(app) {
       if (!file) return;
       try {
         const parsed = JSON.parse(await file.text());
-        const payload = Array.isArray(parsed)
-          ? { artists: tab === 'artists' ? parsed : [], wardrobes: tab === 'wardrobes' ? parsed : [] }
-          : {
-              artists: Array.isArray(parsed?.artists) ? parsed.artists : [],
-              wardrobes: Array.isArray(parsed?.wardrobes) ? parsed.wardrobes : [],
-            };
-        if (payload.artists.length === 0 && payload.wardrobes.length === 0) {
-          toast('没有找到可导入的画师串或衣柜数组');
+        const payload = parseLibraryPayload(parsed, { fallbackType: tab });
+        const total = LIBRARY_TYPES.reduce((n, type) => n + payload[type].length, 0);
+        if (total === 0) {
+          toast('没有找到可导入的库数组（artists / characters / wardrobes / fragments）');
           return;
         }
-        const result = await app.actions.bulkImportLibrary(payload);
-        toast(`已导入 ${result.artists} 条画师串、${result.wardrobes} 件衣柜`);
+        const result = await app.actions.importLibrary(payload);
+        toast(summarizeImport(result));
       } catch (error) {
         toast(`导入失败：${error?.message ?? error}`);
       }
@@ -372,8 +409,9 @@ export function createLibraryView(app) {
       'div',
       { class: 'lib-import' },
       input,
-      h('button', { class: 'btn ghost small', type: 'button', onclick: () => input.click() }, '批量导入 JSON'),
-      h('span', { class: 'hint' }, '当前页可导入数组，也支持同时包含 artists / wardrobes。'),
+      h('button', { class: 'btn ghost small', type: 'button', onclick: exportLibrary }, '导出 JSON'),
+      h('button', { class: 'btn ghost small', type: 'button', onclick: () => input.click() }, '导入 JSON'),
+      h('span', { class: 'hint' }, '导出四类库；导入按 id / 内容去重，不覆盖已有条目。'),
     );
   }
 
@@ -388,7 +426,7 @@ export function createLibraryView(app) {
         h('h1', { class: 'lib-title' }, '库'),
         buildTabs(),
         h('div', { class: 'spacer' }),
-        buildImportControls(),
+        buildTransferControls(),
         h('span', { class: 'hint' }, '画师串、角色、衣柜与固定标签都只存在本地。'),
       ),
     );

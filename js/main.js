@@ -61,6 +61,7 @@ import {
   saveFragment,
   deleteFragment,
 } from './data/characters.js';
+import { importLibraryData } from './data/library-transfer.js';
 import { h, copyText } from './ui/dom.js';
 import { createShell, toast, openModal, confirmAutoQueue } from './ui/shell.js';
 import { createBatchView } from './ui/batch.js';
@@ -1254,16 +1255,15 @@ async function saveLibraryItem(type, payload) {
   }
 }
 
-async function bulkImportLibrary({ artists = [], wardrobes = [] } = {}) {
-  for (const item of artists) await saveArtist(item);
-  for (const item of wardrobes) await saveWardrobe(item);
+async function importLibrary(payload, options = {}) {
+  const result = await importLibraryData(payload, options);
   await reloadLibraryData();
   libraryView.render();
   if (state.view === 'workbench') {
     batchView.render();
     paramsView.render();
   }
-  return { artists: artists.length, wardrobes: wardrobes.length };
+  return result;
 }
 
 async function deleteLibraryItem(type, id) {
@@ -1282,7 +1282,7 @@ async function deleteLibraryItem(type, id) {
 Object.assign(app.actions, {
   setView,
   setNotice,
-  bulkImportLibrary,
+  importLibrary,
   saveSettings,
   saveToken,
   testConnection,
