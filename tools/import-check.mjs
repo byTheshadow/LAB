@@ -171,6 +171,19 @@ async function main() {
     `[...document.querySelectorAll('.modal button')].some((b) => b.textContent.includes('导入到跑图区'))`,
     { label: '导入中心按钮出现' },
   );
+  // 回归：原生 append(null) 会把 null 变成文本「null」出现在「原始 Comment JSON」上方。
+  check(
+    '查看器不出现裸 null 文本节点',
+    await evaluate(`(() => {
+      const modal = document.querySelector('.modal');
+      const walker = document.createTreeWalker(modal, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (node.nodeValue.trim() === 'null') return false;
+      }
+      return true;
+    })()`),
+  );
   const buttons = await evaluate(`
     [...document.querySelectorAll('.modal button')].map((b) => b.textContent.trim()).filter((t) => t.includes('导入') || t.includes('画师串入库'))
   `);

@@ -233,7 +233,9 @@ async function renderFile(app, container, actionsBox, closeViewer, file) {
   }
 
   clear(container);
-  container.append(
+  // 注意：这里是原生 Element.append；它会把 null 转成文本节点「null」。
+  // 自定义 h() 会忽略 null/false，所以这里先用数组 + filter(Boolean) 兜住可选块。
+  const blocks = [
     h(
       'div',
       { class: 'png-head' },
@@ -274,7 +276,8 @@ async function renderFile(app, container, actionsBox, closeViewer, file) {
             ),
           ),
         ),
-  );
+  ].filter(Boolean);
+  container.append(...blocks);
 
   renderImportCenter(app, actionsBox, meta, closeViewer);
 }
