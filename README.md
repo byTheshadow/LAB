@@ -22,7 +22,7 @@ node tests\run.mjs          # 单测 + 集成测试（单进程跑，本机 node
 ```
 
 ES modules 不能从 `file://` 直接打开，必须走一个静态服务。
-`tools/serve.mjs` 同时提供假 NAI API（`/ai/generate-image-stream`、`/user/subscription`、`/proxy`），
+`tools/serve.mjs` 同时提供假 NAI API（`/ai/generate-image-stream`、`/ai/upscale`、`/user/subscription`、`/proxy`），
 可以无 Key 跑通整条队列、注入 400 / 429 / 500 / 断流。
 
 **注意**：把设置里的基地址指到本地 mock 时，出的是测试色块，不是真图；界面会显示 `MOCK 测试图`。
@@ -38,7 +38,7 @@ js/
   api/                端点解析、payload 构造、MessagePack、流式分帧、错误映射
   queue/              批次/任务状态机、抽签展开、结果克隆
   artists/            画师串只读解析
-  image/              PNG 清洁导出、文本块解析、alpha LSB 取证、ZIP 写入
+  image/              PNG 清洁导出、文本块解析、alpha LSB 取证、ZIP 写入 / 读取
   data/               IndexedDB、设置与 Key、四类库 CRUD
   ui/                 三列舞台、库、设置、查看器、高亮、提示、批量下载
 tools/
@@ -54,7 +54,8 @@ tests/                run.mjs 单进程串跑全部测试
 |---|---|
 | `PRODUCT.md` | 产品定义：对象模型、队列规则、画师串库、回查、清洁导出、v1/v1.5/v2（**产品真源**） |
 | `DESIGN.md` | 视觉契约：轻玻璃舞台、色板、动效预算、组件规则（**视觉真源**） |
-| `启动包.md` | 交接与排期总表（§3.4 是顺序清单，§9.3 是手工验收清单） |
+| `启动包.md` | 交接与排期总表（§3.7 是下一步候选，§9.3 是手工验收清单） |
+| `变更记录-2026-12-15.md` | 本轮改了什么（6 个提交、测试 314→396、验证命令、未做项、踩坑提醒） |
 | `进度与计划-2026-12-10.md` | 最近一轮的进度、发现的问题、下一步计划 |
 | `免责声明.md` | 工具定位、规则依据（ToS 9.1.6 原文）、合规使用边界（站内同内容在**设置页 → 关于与免责声明**，首次自动队列确认弹窗里也能展开） |
 | `NAI前端-调研报告.md` | 官方 API、生产 bundle 逆向、CORS 实测、协议细节 |
