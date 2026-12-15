@@ -39,3 +39,4 @@ import './png-import.test.mjs';
 import './library-transfer.test.mjs';
 import './prompt-editor.test.mjs';
 import './results-filter.test.mjs';
+import './results-compare.test.mjs';

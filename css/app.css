@@ -1891,6 +1891,124 @@ input[type="range"]::-moz-range-thumb {
   white-space: nowrap;
 }
 
+/* A/B 对比（§3.7 第 4 项）：两张图并排 + 参数字段对照，差异行用蓝色标出 */
+.ab-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ab-pickers {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ab-pickers .field {
+  flex: 1 1 210px;
+  min-width: 0;
+}
+
+.ab-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.ab-panel {
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ab-shot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: min(40vh, 360px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: rgba(38, 50, 77, 0.04);
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+.ab-shot img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.ab-cap {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.ab-summary {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.ab-rows {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.ab-row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.ab-key {
+  color: var(--ink-3);
+}
+
+.ab-row.is-diff {
+  background: var(--blue-tint);
+}
+
+.ab-row.is-diff .ab-key {
+  color: var(--blue-ink);
+}
+
+.ab-val {
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ab-tag {
+  display: inline-block;
+  margin-right: 5px;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+
+@media (max-width: 680px) {
+  .ab-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ab-row {
+    grid-template-columns: 1fr;
+    gap: 2px;
+    padding: 8px 4px;
+  }
+}
+
 /* 结果胶片 */
 .filmstrip {
   flex: none;

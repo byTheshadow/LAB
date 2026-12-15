@@ -6,7 +6,7 @@
  */
 
 import { h, clear, icon, ICONS, formatDate, formatBytes } from './dom.js';
-import { brandEmptyArt, openModal, toast } from './shell.js';
+import { brandEmptyArt, openModal, openDialog, toast } from './shell.js';
 import { cleanPngBlob, cleanFileName, countPngChunks } from '../image/png-clean.js';
 import { STEALTH_MARKER, detectStealthPngComp } from '../image/png-alpha.js';
 import { openBatchDownload } from './batch-download.js';
@@ -19,6 +19,7 @@ import {
   resultGroupOptions,
   resultModelOptions,
 } from '../queue/results-filter.js';
+import { compareResults } from '../queue/results-compare.js';
 
 const urlCache = new Map();
 
@@ -437,6 +438,145 @@ export function createResultsView(app) {
     document.addEventListener('keydown', onKey);
   }
 
+  function compareOptionLabel(result) {
+    const parts = [`seed ${result.seed ?? '—'}`];
+    if ((Number(result.sampleCount) || 1) > 1) parts.push(`#${(Number(result.sampIx) || 0) + 1}`);
+    parts.push(app.state.modelLabel(result.model ?? '') || result.model || '未知模型');
+    parts.push(formatDate(result.createdAt));
+    return parts.join(' · ');
+  }
+
+  function openCompareDialog() {
+    const all = results();
+    if (all.length < 2) return;
+
+    const current = selected() ?? all[0];
+    const pool = filtered();
+    const poolIndex = current ? pool.findIndex((item) => item.id === current.id) : -1;
+    let other = null;
+    if (poolIndex >= 0) other = pool[poolIndex + 1] ?? pool[poolIndex - 1] ?? null;
+    if (!other) other = all.find((item) => item.id !== current?.id) ?? null;
+    if (!current || !other) return;
+
+    let idA = current.id;
+    let idB = other.id;
+
+    const pickA = h('select', { 'aria-label': '对比 A 结果' });
+    const pickB = h('select', { 'aria-label': '对比 B 结果' });
+    for (const result of all) {
+      const label = compareOptionLabel(result);
+      pickA.appendChild(h('option', { value: result.id }, label));
+      pickB.appendChild(h('option', { value: result.id }, label));
+    }
+    pickA.value = idA;
+    pickB.value = idB;
+
+    const grid = h('div', { class: 'ab-grid' });
+    const summary = h('div', { class: 'ab-summary' });
+    const table = h('div', { class: 'ab-rows' });
+
+    function panel(letter, result) {
+      if (!result) {
+        return h(
+          'figure',
+          { class: 'ab-panel' },
+          h('div', { class: 'ab-shot' }, '结果已不在本地'),
+        );
+      }
+      return h(
+        'figure',
+        { class: 'ab-panel' },
+        h(
+          'div',
+          { class: 'ab-shot' },
+          h('img', { src: urlFor(result), alt: `${letter} 结果 seed ${result.seed ?? '—'}` }),
+        ),
+        h(
+          'figcaption',
+          { class: 'ab-cap' },
+          h('b', {}, letter),
+          ` · ${app.state.modelLabel(result.model ?? '')} · seed ${result.seed ?? '—'} · ${result.width ?? '?'}×${result.height ?? '?'}`,
+          h('div', { class: 'hint' }, formatDate(result.createdAt)),
+        ),
+      );
+    }
+
+    function syncCompare() {
+      const a = all.find((item) => item.id === idA) ?? null;
+      const b = all.find((item) => item.id === idB) ?? null;
+      clear(grid);
+      grid.append(panel('A', a), panel('B', b));
+      const cmp = compareResults(a, b, {
+        modelLabel: (model) => app.state.modelLabel?.(model) || model || '未知模型',
+      });
+      clear(table);
+      for (const row of cmp.rows) {
+        table.appendChild(
+          h(
+            'div',
+            { class: `ab-row ${row.same ? '' : 'is-diff'}`.trim() },
+            h('div', { class: 'ab-key' }, row.label),
+            h('div', { class: 'ab-val' }, h('span', { class: 'ab-tag' }, 'A'), row.a || '（空）'),
+            h('div', { class: 'ab-val' }, h('span', { class: 'ab-tag' }, 'B'), row.b || '（空）'),
+          ),
+        );
+      }
+      summary.textContent = !cmp.ready
+        ? '请选择两张结果。'
+        : cmp.same
+          ? '这些参数完全一致（可能来自同一请求的不同张）。'
+          : `有 ${cmp.differing.length} 项不同：${cmp.differing.join('、')}`;
+    }
+
+    const swapBtn = h(
+      'button',
+      {
+        class: 'btn ghost small',
+        type: 'button',
+        title: '交换 A / B',
+        onclick: () => {
+          [idA, idB] = [idB, idA];
+          pickA.value = idA;
+          pickB.value = idB;
+          syncCompare();
+        },
+      },
+      '交换 A / B',
+    );
+
+    pickA.addEventListener('change', () => {
+      idA = pickA.value;
+      syncCompare();
+    });
+    pickB.addEventListener('change', () => {
+      idB = pickB.value;
+      syncCompare();
+    });
+
+    const body = h(
+      'div',
+      { class: 'ab-compare' },
+      h(
+        'div',
+        { class: 'ab-pickers' },
+        h('div', { class: 'field' }, h('label', {}, '对比 A'), pickA),
+        swapBtn,
+        h('div', { class: 'field' }, h('label', {}, '对比 B'), pickB),
+      ),
+      grid,
+      summary,
+      table,
+      h(
+        'div',
+        { class: 'hint' },
+        '单张结果的差异不能当成风格定论：seed、采样器等也会影响画面；建议多跑几张再看趋势。',
+      ),
+    );
+
+    openDialog({ title: 'A/B 对比', body, width: 'min(980px, 96vw)' });
+    syncCompare();
+  }
+
   function buildFrame() {
     const mode = frameMode();
     const result = selected();
@@ -649,6 +789,21 @@ export function createResultsView(app) {
         ),
       );
     }
+
+    // A/B 对比：把当前显示的那张当 A，再挑一张当 B；弹窗里可换任意两条。
+    row.appendChild(
+      h(
+        'button',
+        {
+          class: 'btn ghost small',
+          type: 'button',
+          disabled: all.length < 2,
+          title: '并排对比两条结果（提示词 / seed / 模型 / 采样器 / 步数 / 引导等）',
+          onclick: () => openCompareDialog(),
+        },
+        'A/B 对比',
+      ),
+    );
 
     // 批量下载 / PNG 查看器：与当前选中项无关，任何时候都能用。
     row.appendChild(
