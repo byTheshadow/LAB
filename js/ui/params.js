@@ -35,6 +35,7 @@ import { openContextMenu, isContextMenuOpen } from './context-menu.js';
 import { toast } from './shell.js';
 import { HELP, ucHelpFor, qualityHelpFor } from '../config/help.js';
 import { WARDROBE_FILTER_LABELS } from '../config/wardrobes.js';
+import { IMG2IMG, clampImg2ImgValue } from '../config/img2img.js';
 
 const QUALITY_LABELS = { standard: 'Standard', light: 'Light', none: 'None' };
 const UC_LABELS = { heavy: 'Heavy', light: 'Light', furryFocus: 'Furry Focus', humanFocus: 'Human Focus', none: 'None' };
@@ -790,6 +791,48 @@ export function createParamsView(app) {
       { onchange: (event) => app.actions.changeModel(event.target.value) },
     );
     wrapper.appendChild(h('div', { class: 'field' }, fieldLabel('模型', HELP.model), modelSelect));
+
+    if (shared.imageBlob) {
+      const sourceStrength = h('output', {}, String(shared.img2imgStrength ?? IMG2IMG.strength.default));
+      const sourceNoise = h('output', {}, String(shared.img2imgNoise ?? IMG2IMG.noise.default));
+      const makeImageRange = (field, label, helpText, output) => {
+        const spec = IMG2IMG[field];
+        const key = field === 'strength' ? 'img2imgStrength' : 'img2imgNoise';
+        const input = h('input', {
+          type: 'range',
+          min: spec.min,
+          max: spec.max,
+          step: spec.step,
+          value: clampImg2ImgValue(shared[key], field) ?? spec.default,
+          'aria-label': label,
+          oninput: (event) => {
+            const value = clampImg2ImgValue(event.target.value, field);
+            shared[key] = value;
+            output.textContent = String(value);
+            setRangeFill(event.target);
+            app.actions.scheduleDraftSave();
+          },
+        });
+        setRangeFill(input);
+        return h(
+          'div',
+          { class: 'field' },
+          fieldLabel(label, helpText),
+          h('div', { class: 'range-row' }, input, output),
+        );
+      };
+      wrapper.appendChild(
+        h(
+          'div',
+          { class: 'stack', style: { gap: '8px' } },
+          h('div', { class: 'field-label' }, '图生图底图'),
+          h('div', { class: 'hint' }, '这批次会把来源结果作为底图发送；原图与原记录不改。'),
+          makeImageRange('strength', 'Strength（改变程度）', '越低越接近底图；越高越允许提示词改动构图。', sourceStrength),
+          makeImageRange('noise', 'Noise（细节噪声）', '可增加新细节；过高可能产生伪影。', sourceNoise),
+          h('div', { class: 'hint warn-text' }, '图生图可能消耗 Anlas；是否免费以官方扣费为准，本项目不估算金额。'),
+        ),
+      );
+    }
 
     // V5 Effort：不是请求字段，是换模型 ID（High = 23 步，Medium = 官方锁死 14 步）。
     if (hasEffort(shared.model)) {

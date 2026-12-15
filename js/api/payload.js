@@ -21,6 +21,7 @@ import {
   OFFICIAL_RANGE,
   FURRY_DATASET_TAG,
 } from '../config/models.js';
+import { IMG2IMG, clampImg2ImgValue } from '../config/img2img.js';
 
 /** 质量后缀插入点：官方把 `teXt:` / `Text:` 块放在最后，质量词插在它前面。 */
 const TEXT_BLOCK_RE = /\bte?xt\s*:/i;
@@ -262,6 +263,10 @@ export function buildRequest({ batch, group, task, lib = {} }) {
   const errors = validateShared(shared, model);
   if (errors.length > 0) throw new PayloadError('共享参数不合法', errors);
 
+  // 第一阶段图生图只接受已落库的 Blob（从已有结果发起）；任意本地文件上传另行接入。
+  const image = task?.imageBlob ?? shared.imageBlob ?? null;
+  const hasImage = Boolean(image && typeof image.arrayBuffer === 'function' && image.size > 0);
+
   const seed = Number(task?.seed);
   if (!Number.isInteger(seed) || seed < 0 || seed > LIMITS.maxSeed) {
     throw new PayloadError(`seed 必须在 0–${LIMITS.maxSeed}`);
@@ -362,6 +367,14 @@ export function buildRequest({ batch, group, task, lib = {} }) {
     image_format: 'png',
   };
 
+  if (hasImage) {
+    parameters.image = image;
+    parameters.strength = clampImg2ImgValue(shared.img2imgStrength, 'strength') ?? IMG2IMG.strength.default;
+    parameters.noise = clampImg2ImgValue(shared.img2imgNoise, 'noise') ?? IMG2IMG.noise.default;
+    // 第一阶段保持单张，避免把同一底图重复上传并放大请求体。
+    parameters.n_samples = 1;
+  }
+
   if (model.noiseSchedule) parameters.noise_schedule = model.noiseSchedule;
   // cfg_rescale：只有能力位支持的模型才发；不支持的模型官方是删除字段，不是发 0。
   if (model.cfgRescale) {
@@ -374,7 +387,7 @@ export function buildRequest({ batch, group, task, lib = {} }) {
   return {
     input: positive,
     model: model.id,
-    action: 'generate',
+    action: hasImage ? 'img2img' : 'generate',
     parameters,
     use_new_shared_trial: true,
   };

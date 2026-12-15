@@ -14,6 +14,7 @@
  */
 
 import { getModel, UC_PREFIX, modelIdFromSource } from '../config/models.js';
+import { IMG2IMG, clampImg2ImgValue } from '../config/img2img.js';
 import { newId } from '../data/db.js';
 import { BatchStatus } from './engine.js';
 
@@ -120,12 +121,23 @@ export function sharedFromResult(result, { mode = 'replay' } = {}) {
  * @param {object} result
  * @param {{ mode?: 'copy'|'replay', id?: Function, now?: () => number }} [options]
  */
-export function batchFromResult(result, { mode = 'replay', id = newId, now = () => Date.now() } = {}) {
+export function batchFromResult(
+  result,
+  { mode = 'replay', id = newId, now = () => Date.now(), imageBlob = null, img2img = null } = {},
+) {
   if (!result || typeof result !== 'object') {
     throw new CloneResultError('没有可复制的结果快照。');
   }
   const kind = normalizeMode(mode);
   const shared = sharedFromResult(result, { mode: kind });
+  const hasImage = Boolean(imageBlob && typeof imageBlob.arrayBuffer === 'function' && imageBlob.size > 0);
+  if (hasImage) {
+    shared.imageBlob = imageBlob;
+    shared.imageSourceResultId = result.id ?? null;
+    shared.img2imgStrength = clampImg2ImgValue(img2img?.strength, 'strength') ?? IMG2IMG.strength.default;
+    shared.img2imgNoise = clampImg2ImgValue(img2img?.noise, 'noise') ?? IMG2IMG.noise.default;
+    shared.samplesPerRequest = 1;
+  }
   const model = getModel(shared.model);
   const { negative } = extractNegative(result, model);
 
@@ -144,7 +156,7 @@ export function batchFromResult(result, { mode = 'replay', id = newId, now = () 
 
   return {
     id: id('batch'),
-    name: `${kind === 'replay' ? '复跑' : '复制'} · seed ${result.seed ?? '—'}`,
+    name: `${hasImage ? '图生图' : kind === 'replay' ? '复跑' : '复制'} · seed ${result.seed ?? '—'}`,
     createdAt: stamp,
     updatedAt: stamp,
     status: BatchStatus.draft,
@@ -152,11 +164,14 @@ export function batchFromResult(result, { mode = 'replay', id = newId, now = () 
     shared,
     groups: [group],
     origin: {
-      kind,
+      kind: hasImage ? 'img2img' : kind,
       resultId: result.id ?? null,
       batchId: result.batchId ?? null,
       taskId: result.taskId ?? null,
       seed: result.seed ?? null,
+      action: hasImage ? 'img2img' : null,
+      strength: hasImage ? shared.img2imgStrength : null,
+      noise: hasImage ? shared.img2imgNoise : null,
     },
   };
 }

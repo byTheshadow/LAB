@@ -160,6 +160,28 @@ async function parseErrorResponse(response) {
 }
 
 /**
+ * 图像生成请求的 multipart 形状与官方 bundle 一致：
+ * - JSON 仍放在 `request` 分片；
+ * - parameters.image 只保留字段名引用；
+ * - 底图作为单独的 `image` Blob 分片发送。
+ */
+export async function buildGenerationForm(payload) {
+  const request = {
+    ...payload,
+    parameters: payload?.parameters ? { ...payload.parameters } : payload?.parameters,
+  };
+  const form = new FormData();
+  const image = request.parameters?.image;
+  if (image && typeof image.arrayBuffer === 'function') {
+    const bytes = await image.arrayBuffer();
+    form.append('image', new Blob([bytes], { type: image.type || 'image/png' }));
+    request.parameters.image = 'image';
+  }
+  form.append('request', new Blob([JSON.stringify(request)], { type: 'application/json' }));
+  return form;
+}
+
+/**
  * 建一个客户端。
  * @param {{
  *   getSettings: () => { apiBaseUrl?: string, proxyUrl?: string, token?: string },
@@ -418,8 +440,7 @@ export function createNaiClient(options) {
       path: PATHS.generateStream,
     });
 
-    const form = new FormData();
-    form.append('request', new Blob([JSON.stringify(payload)], { type: 'application/json' }));
+    const form = await buildGenerationForm(payload);
 
     const response = await request(
       url,

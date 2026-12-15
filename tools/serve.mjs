@@ -357,9 +357,14 @@ async function handleGenerate(req, res, url) {
     if (!res.headersSent) sendError(res, err.statusCode || 400, 'bad request body');
     return;
   }
+  const fields = parseMultipartFields(req.headers['content-type'], body);
   const part = parseRequestPart(req.headers['content-type'], body);
   if (!part) {
     sendJson(res, 400, { message: 'expected multipart request part' });
+    return;
+  }
+  if (part.action === 'img2img' && part.parameters?.image === 'image' && !fields?.has('image')) {
+    sendJson(res, 400, { message: 'img2img request is missing image part' });
     return;
   }
   // 只打印非敏感参数；绝不打印 token / prompt。

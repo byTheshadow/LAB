@@ -385,6 +385,10 @@ async function persistResult(task, response, batch) {
       promptSubmitted: task.promptSubmitted ?? '',
       negative: task.negative ?? '',
       params: task.paramsSnapshot ?? null,
+      action: batch.shared.imageBlob ? 'img2img' : 'generate',
+      sourceResultId: batch.shared.imageSourceResultId ?? null,
+      img2imgStrength: batch.shared.imageBlob ? Number(batch.shared.img2imgStrength) : null,
+      img2imgNoise: batch.shared.imageBlob ? Number(batch.shared.img2imgNoise) : null,
       qualityPresetId: batch.shared.qualityPresetId,
       ucPresetId: batch.shared.ucPresetId,
       modelMode: batch.shared.modelMode === 'furry' ? 'furry' : 'anime',
@@ -755,6 +759,36 @@ async function cloneResult(resultId, mode = 'replay') {
       kind === 'copy'
         ? '已复制为新批次：开始后会用新的随机 seed'
         : '已按快照新建批次：seed 与参数已锁定',
+  });
+}
+
+/** 从已有结果发起图生图 / 增强：底图作为新批次 Blob 保存，原图与原批次不动。 */
+async function img2imgResult(resultId, { strength, noise } = {}) {
+  const result = state.results.find((item) => item.id === resultId) ?? null;
+  if (!result?.blob) {
+    setNotice({ type: 'error', text: '这条结果没有可读取的图片，无法发起图生图。' });
+    return;
+  }
+  if (!String(result.mime ?? 'image/png').startsWith('image/')) {
+    setNotice({ type: 'error', text: '这条结果不是可用的图像文件，无法发起图生图。' });
+    return;
+  }
+
+  let draft;
+  try {
+    draft = batchFromResult(result, {
+      mode: 'copy',
+      imageBlob: result.blob,
+      img2img: { strength, noise },
+    });
+  } catch (error) {
+    setNotice({ type: 'error', text: error?.message ?? String(error) });
+    return;
+  }
+
+  await activateDraft(draft, {
+    selectedResultId: result.id,
+    message: '已新建图生图批次：可调整 Strength / Noise，点「开始」发送',
   });
 }
 
@@ -1412,6 +1446,7 @@ Object.assign(app.actions, {
   setViewerFollow,
   toggleViewerFollow,
   cloneResult,
+  img2imgResult,
   upscaleResult,
   importFromPng,
   importArtistsFromPng,
@@ -1453,7 +1488,8 @@ async function boot() {
         const request = buildRequest({ batch, group, task, lib: state.library });
         task.promptSubmitted = request.input;
         task.negative = request.parameters.negative_prompt;
-        task.paramsSnapshot = request.parameters;
+        task.paramsSnapshot = { ...request.parameters };
+        delete task.paramsSnapshot.image;
         return request;
       } catch (error) {
         if (error instanceof PayloadError) {

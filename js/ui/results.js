@@ -21,6 +21,7 @@ import {
 } from '../queue/results-filter.js';
 import { compareResults } from '../queue/results-compare.js';
 import { UPSCALE } from '../config/upscale.js';
+import { IMG2IMG, clampImg2ImgValue } from '../config/img2img.js';
 
 const urlCache = new Map();
 
@@ -158,6 +159,59 @@ function openDownloadOptions(result) {
         onClick: (close) => {
           close();
           void downloadCleanCopy(result);
+        },
+      },
+    ],
+  });
+}
+
+function openImg2ImgDialog(result, app) {
+  const strengthOutput = h('output', {}, String(IMG2IMG.strength.default));
+  const noiseOutput = h('output', {}, String(IMG2IMG.noise.default));
+  const makeRange = (field, label, description, output) => {
+    const spec = IMG2IMG[field];
+    const input = h('input', {
+      type: 'range',
+      min: spec.min,
+      max: spec.max,
+      step: spec.step,
+      value: spec.default,
+      'aria-label': label,
+      oninput: (event) => {
+        const value = clampImg2ImgValue(event.target.value, field);
+        output.textContent = String(value);
+      },
+    });
+    return h(
+      'div',
+      { class: 'field' },
+      h('div', { class: 'field-label' }, label, output),
+      h('div', { class: 'range-row' }, input),
+      h('div', { class: 'hint' }, description),
+    );
+  };
+  const body = h(
+    'div',
+    { class: 'stack img2img-dialog' },
+    h('p', { class: 'break' }, '用这张结果作为底图，新建一个图生图批次。原图与历史记录不会被覆盖。'),
+    makeRange('strength', 'Strength', '越低越接近底图；越高越允许提示词改变构图。', strengthOutput),
+    makeRange('noise', 'Noise', '可增加新细节；过高可能产生伪影。', noiseOutput),
+    h('div', { class: 'hint warn-text' }, '可能消耗 Anlas；是否免费以官方扣费为准，这里不显示金额。'),
+  );
+  openDialog({
+    title: '图生图 / 增强',
+    body,
+    width: 'min(560px, 96vw)',
+    actions: [
+      {
+        label: '新建图生图任务',
+        className: 'pri',
+        onClick: (close) => {
+          close();
+          void app.actions.img2imgResult(result.id, {
+            strength: Number(strengthOutput.textContent),
+            noise: Number(noiseOutput.textContent),
+          });
         },
       },
     ],
@@ -432,6 +486,19 @@ export function createResultsView(app) {
             },
           },
           '导出清洁副本',
+        ),
+        h(
+          'button',
+          {
+            class: 'btn ghost small',
+            type: 'button',
+            title: '用这张结果作为底图，新建图生图 / 增强批次',
+            onclick: () => {
+              close();
+              openImg2ImgDialog(result, app);
+            },
+          },
+          '图生图 / 增强',
         ),
         h(
           'button',

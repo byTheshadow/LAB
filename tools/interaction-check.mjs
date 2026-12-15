@@ -719,6 +719,91 @@ async function main() {
     log(`原图文本块 ${exportProbe.originalText} 个（${(exportProbe.originalKeywords ?? []).join(', ')}）→ 清洁 ${exportProbe.clean.textCount}`);
   }
 
+  /* ---- 10. 官方能力：从已有结果发起图生图 / 增强 ---- */
+  const img2imgProbe = await evaluate(`
+    (async () => {
+      const state = window.__nai.state;
+      const sourceId = state.selectedResultId;
+      const source = state.results.find((item) => item.id === sourceId);
+      if (!source) return { error: '没有可用的来源结果' };
+
+      const detailButton = [...document.querySelectorAll('.tools button')]
+        .find((b) => b.textContent.trim() === '回查');
+      if (!detailButton) return { error: '工具条里没有「回查」' };
+      detailButton.click();
+      const detail = document.querySelector('.modal-backdrop');
+      const img2imgButton = [...detail.querySelectorAll('button')]
+        .find((b) => b.textContent.trim() === '图生图 / 增强');
+      if (!img2imgButton) return { error: '回查弹窗里没有「图生图 / 增强」' };
+      img2imgButton.click();
+
+      const dialog = document.querySelector('.modal-backdrop');
+      const ranges = [...dialog.querySelectorAll('input[type="range"]')];
+      if (ranges.length !== 2) return { error: '图生图弹窗没有两个范围控件', ranges: ranges.length };
+      ranges[0].value = '0.42';
+      ranges[0].dispatchEvent(new Event('input', { bubbles: true }));
+      ranges[1].value = '0.18';
+      ranges[1].dispatchEvent(new Event('input', { bubbles: true }));
+      const start = [...dialog.querySelectorAll('.actions button')]
+        .find((b) => b.textContent.trim() === '新建图生图任务');
+      if (!start) return { error: '图生图弹窗没有新建按钮' };
+      start.click();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+
+      const draft = window.__nai.state.batch;
+      const draftInfo = {
+        status: draft?.status ?? null,
+        origin: draft?.origin ?? null,
+        strength: draft?.shared?.img2imgStrength ?? null,
+        noise: draft?.shared?.img2imgNoise ?? null,
+        hasImage: Boolean(draft?.shared?.imageBlob),
+        sourceResultId: draft?.shared?.imageSourceResultId ?? null,
+        modalClosed: !document.querySelector('.modal-backdrop'),
+        button: document.querySelector('.params-foot .btn.pri')?.textContent.trim() ?? null,
+      };
+      if (!draftInfo.hasImage) return { sourceId, draftInfo };
+
+      document.querySelector('.params-foot .btn.pri').click();
+      const deadline = Date.now() + 90000;
+      while (Date.now() < deadline) {
+        const current = window.__nai.state;
+        if (current.batch?.status === 'done' && current.results.length >= 7 && !current.engineRunning) break;
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+      const current = window.__nai.state;
+      const result = current.results[0];
+      return {
+        sourceId,
+        draftInfo,
+        status: current.batch?.status ?? null,
+        running: current.engineRunning,
+        resultCount: current.results.length,
+        result: result ? {
+          action: result.action ?? null,
+          sourceResultId: result.sourceResultId ?? null,
+          strength: result.img2imgStrength ?? null,
+          noise: result.img2imgNoise ?? null,
+          hasBlob: Boolean(result.blob),
+        } : null,
+      };
+    })()
+  `, { awaitPromise: true });
+
+  check('图生图入口能从回查弹窗打开', img2imgProbe?.draftInfo?.modalClosed === true, JSON.stringify(img2imgProbe?.error ?? img2imgProbe));
+  if (img2imgProbe?.draftInfo) {
+    eq('图生图草稿保存来源结果 ID', img2imgProbe.draftInfo.sourceResultId, img2imgProbe.sourceId);
+    eq('图生图草稿 Strength', img2imgProbe.draftInfo.strength, 0.42);
+    eq('图生图草稿 Noise', img2imgProbe.draftInfo.noise, 0.18);
+    eq('图生图草稿保留底图 Blob', img2imgProbe.draftInfo.hasImage, true);
+    eq('图生图草稿 origin action', img2imgProbe.draftInfo.origin?.action, 'img2img');
+  }
+  eq('图生图批次走完', img2imgProbe?.status, 'done');
+  eq('图生图新结果 action', img2imgProbe?.result?.action, 'img2img');
+  eq('图生图新结果来源 ID', img2imgProbe?.result?.sourceResultId, img2imgProbe?.sourceId);
+  eq('图生图新结果 Strength', img2imgProbe?.result?.strength, 0.42);
+  eq('图生图新结果 Noise', img2imgProbe?.result?.noise, 0.18);
+  eq('图生图新结果有图片 Blob', img2imgProbe?.result?.hasBlob, true);
+
   if (contextId) {
     try {
       await client.send('Target.disposeBrowserContext', { browserContextId: contextId });
