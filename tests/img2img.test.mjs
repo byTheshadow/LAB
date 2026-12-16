@@ -62,6 +62,23 @@ test('图生图 payload 使用底图、范围值，并固定单张请求', () =>
   assert.equal(request.parameters.n_samples, 1);
 });
 
+test('生成变体 payload 保留 3 张请求，不被图生图单张保护逻辑覆盖', () => {
+  const source = imageBlob();
+  const batch = makeBatch({
+    imageBlob: source,
+    variation: true,
+    samplesPerRequest: 3,
+    img2imgStrength: 0.8,
+    img2imgNoise: 0.1,
+  });
+  const request = buildRequest({ batch, group: batch.groups[0], task: makeTask() });
+
+  assert.equal(request.action, 'img2img');
+  assert.equal(request.parameters.n_samples, 3);
+  assert.equal(request.parameters.strength, 0.8);
+  assert.equal(request.parameters.noise, 0.1);
+});
+
 test('图生图 multipart 把 image 作为独立分片，并在 request 中引用 image', async () => {
   const payload = {
     input: 'rainy street',

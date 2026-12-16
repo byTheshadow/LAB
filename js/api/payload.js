@@ -417,8 +417,8 @@ export function buildRequest({ batch, group, task, lib = {} }) {
       parameters.strength = clampImg2ImgValue(shared.img2imgStrength, 'strength') ?? IMG2IMG.strength.default;
       parameters.noise = clampImg2ImgValue(shared.img2imgNoise, 'noise') ?? IMG2IMG.noise.default;
     }
-    // 第一阶段保持单张，避免把同一底图重复上传并放大请求体。
-    parameters.n_samples = 1;
+    // 普通图生图保持单张；Generate Variations 按官方语义一次请求 3 张新变体。
+    parameters.n_samples = shared.variation ? samples : 1;
   }
 
   if (hasReference) {
