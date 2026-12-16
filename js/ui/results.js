@@ -641,6 +641,19 @@ export function createResultsView(app) {
     }
   }
 
+  function filmButton(id) {
+    return film.querySelector(`.film[data-result-id="${CSS.escape(id)}"]`);
+  }
+
+  function pulseFilm(id, className, delay = '0ms') {
+    const btn = filmButton(id);
+    if (!btn) return;
+    btn.style.setProperty('--film-pick-delay', delay);
+    btn.classList.remove('is-picking', 'is-unpicking');
+    void btn.offsetWidth;
+    btn.classList.add(className);
+  }
+
   function enterSelectionMode() {
     selectionMode = true;
     selectedResultIds.clear();
@@ -654,14 +667,43 @@ export function createResultsView(app) {
   }
 
   function toggleResultSelection(id) {
-    if (selectedResultIds.has(id)) selectedResultIds.delete(id);
-    else selectedResultIds.add(id);
+    if (selectedResultIds.has(id)) {
+      selectedResultIds.delete(id);
+      pulseFilm(id, 'is-unpicking');
+    } else {
+      selectedResultIds.add(id);
+      pulseFilm(id, 'is-picking');
+    }
     render();
   }
 
   function selectVisibleResults() {
-    for (const result of filtered()) selectedResultIds.add(result.id);
+    let delay = 0;
+    for (const result of filtered()) {
+      if (!selectedResultIds.has(result.id)) {
+        pulseFilm(result.id, 'is-picking', `${delay}ms`);
+        delay += 45;
+      }
+      selectedResultIds.add(result.id);
+    }
     render();
+  }
+
+  function waitFilmDiscard(buttons) {
+    if (buttons.length === 0) return Promise.resolve();
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return Promise.resolve();
+    return new Promise((resolve) => {
+      let left = buttons.length;
+      const done = () => {
+        left -= 1;
+        if (left <= 0) resolve();
+      };
+      for (const btn of buttons) {
+        btn.addEventListener('animationend', done, { once: true });
+      }
+      setTimeout(resolve, 520 + buttons.length * 28);
+    });
   }
 
   async function deleteSelectedResults() {
@@ -674,6 +716,12 @@ export function createResultsView(app) {
       danger: true,
     });
     if (!ok) return;
+    const discarding = ids.map((id) => filmButton(id)).filter(Boolean);
+    discarding.forEach((btn, index) => {
+      btn.style.setProperty('--film-discard-delay', `${index * 28}ms`);
+      btn.classList.add('is-discarding');
+    });
+    await waitFilmDiscard(discarding);
     selectionMode = false;
     selectedResultIds.clear();
     await app.actions.deleteResults(ids);
@@ -1512,78 +1560,136 @@ export function createResultsView(app) {
     return h('span', {}, '选择一张结果，或开始一批新的生成。');
   }
 
+  function onFilmClick(event) {
+    const btn = event.currentTarget;
+    const id = btn.dataset.resultId;
+    if (!id) return;
+    if (selectionMode) toggleResultSelection(id);
+    else app.actions.selectResult(id);
+  }
+
+  function onFilmAnimEnd(event) {
+    if (event.target !== event.currentTarget) return;
+    const name = event.animationName;
+    if (name === 'film-pick' || name === 'film-unpick') {
+      event.currentTarget.classList.remove('is-picking', 'is-unpicking');
+    }
+  }
+
+  function createFilmButton(result) {
+    const img = h('img', { alt: '', loading: 'lazy' });
+    const mark = h('span', { class: 'film-select-mark', 'aria-hidden': 'true' });
+    const btn = h(
+      'button',
+      {
+        class: 'film',
+        type: 'button',
+        dataset: { resultId: result.id },
+        onclick: onFilmClick,
+        onanimationend: onFilmAnimEnd,
+      },
+      img,
+      mark,
+    );
+    return btn;
+  }
+
+  function updateFilmButton(btn, result, index, current) {
+    const active = result.id === current?.id;
+    const picked = selectedResultIds.has(result.id);
+    btn.classList.add('film');
+    btn.classList.toggle('is-on', active);
+    btn.classList.toggle('is-picked', picked);
+    btn.dataset.resultId = result.id;
+    btn.style.setProperty('--film-i', String(index));
+    btn.title = `seed ${result.seed} · ${app.state.modelLabel(result.model ?? '')}${
+      result.upscale ? ` · 放大 ${result.upscale.factor ?? UPSCALE.factor}×` : ''
+    } · ${formatDate(result.createdAt)}`;
+    btn.setAttribute(
+      'aria-label',
+      `${selectionMode ? (picked ? '取消选择' : '选择') : '查看'}结果 seed ${result.seed}${result.upscale ? '（放大）' : ''}`,
+    );
+    btn.setAttribute('aria-pressed', selectionMode ? (picked ? 'true' : 'false') : active ? 'true' : 'false');
+    const img = btn.querySelector('img');
+    const src = urlFor(result);
+    if (img && img.getAttribute('src') !== src) img.setAttribute('src', src);
+    const mark = btn.querySelector('.film-select-mark');
+    if (mark) mark.textContent = picked ? '✓' : '';
+  }
+
+  function buildFilmBar() {
+    const selectedCount = selectedResultIds.size;
+    return h(
+      'div',
+      { class: 'film-selection-bar' },
+      selectionMode ? h('span', { class: 'film-selection-count' }, `已选 ${selectedCount} 张`) : null,
+      selectionMode
+        ? h('button', { class: 'btn ghost small', type: 'button', onclick: selectVisibleResults }, '全选当前筛选')
+        : null,
+      selectionMode
+        ? h('button', { class: 'btn ghost small', type: 'button', onclick: leaveSelectionMode }, '取消选择')
+        : h(
+            'button',
+            {
+              class: 'btn ghost small',
+              type: 'button',
+              title: '选择多张结果后一次删除',
+              onclick: enterSelectionMode,
+            },
+            '多选删除',
+          ),
+      selectionMode
+        ? h(
+            'button',
+            {
+              class: 'btn danger small',
+              type: 'button',
+              disabled: selectedCount === 0,
+              onclick: () => void deleteSelectedResults(),
+            },
+            '删除所选',
+          )
+        : null,
+    );
+  }
+
   function buildFilm() {
-    clear(film);
     const all = results();
     const list = filtered();
     syncSelectedIds();
-    if (all.length === 0) {
-      film.appendChild(h('span', { class: 'film-empty' }, '结果会按完成顺序排在这里。'));
-      return;
-    }
-    if (list.length === 0) {
-      film.appendChild(h('span', { class: 'film-empty' }, '没有符合筛选的结果。'));
-      return;
-    }
-    const current = selected();
-    const thumbs = h('div', { class: 'film-thumbs' });
-    for (const result of list) {
-      const active = result.id === current?.id;
-      const picked = selectedResultIds.has(result.id);
-      thumbs.appendChild(
-        h(
-          'button',
-          {
-            class: `film ${active ? 'is-on' : ''} ${picked ? 'is-picked' : ''}`.trim(),
-            type: 'button',
-            title: `seed ${result.seed} · ${app.state.modelLabel(result.model ?? '')}${
-              result.upscale ? ` · 放大 ${result.upscale.factor ?? UPSCALE.factor}×` : ''
-            } · ${formatDate(result.createdAt)}`,
-            'aria-label': `${selectionMode ? picked ? '取消选择' : '选择' : '查看'}结果 seed ${result.seed}${result.upscale ? '（放大）' : ''}`,
-            'aria-pressed': selectionMode ? picked ? 'true' : 'false' : active ? 'true' : 'false',
-            onclick: () => (selectionMode ? toggleResultSelection(result.id) : app.actions.selectResult(result.id)),
-          },
-          h('img', { src: urlFor(result), alt: '', loading: 'lazy' }),
-          selectionMode ? h('span', { class: 'film-select-mark', 'aria-hidden': 'true' }, picked ? '✓' : '') : null,
-        ),
+    film.classList.toggle('is-selecting', selectionMode);
+
+    if (all.length === 0 || list.length === 0) {
+      clear(film);
+      film.appendChild(
+        h('span', { class: 'film-empty' }, all.length === 0 ? '结果会按完成顺序排在这里。' : '没有符合筛选的结果。'),
       );
+      return;
     }
-    film.appendChild(thumbs);
-    const selectedCount = selectedResultIds.size;
-    film.appendChild(
-      h(
-        'div',
-        { class: 'film-selection-bar' },
-        selectionMode ? h('span', { class: 'film-selection-count' }, `已选 ${selectedCount} 张`) : null,
-        selectionMode
-          ? h('button', { class: 'btn ghost small', type: 'button', onclick: selectVisibleResults }, '全选当前筛选')
-          : null,
-        selectionMode
-          ? h('button', { class: 'btn ghost small', type: 'button', onclick: leaveSelectionMode }, '取消选择')
-          : h(
-              'button',
-              {
-                class: 'btn ghost small',
-                type: 'button',
-                title: '选择多张结果后一次删除',
-                onclick: enterSelectionMode,
-              },
-              '多选删除',
-            ),
-        selectionMode
-          ? h(
-              'button',
-              {
-                class: 'btn danger small',
-                type: 'button',
-                disabled: selectedCount === 0,
-                onclick: () => void deleteSelectedResults(),
-              },
-              '删除所选',
-            )
-          : null,
-      ),
-    );
+
+    const current = selected();
+    let thumbs = film.querySelector('.film-thumbs');
+    if (!thumbs) {
+      clear(film);
+      thumbs = h('div', { class: 'film-thumbs' });
+      film.append(thumbs, buildFilmBar());
+    } else {
+      const bar = film.querySelector('.film-selection-bar');
+      if (bar) bar.replaceWith(buildFilmBar());
+      else film.appendChild(buildFilmBar());
+    }
+
+    const kept = new Map();
+    for (const node of thumbs.querySelectorAll('.film')) {
+      kept.set(node.dataset.resultId, node);
+    }
+    const next = [];
+    for (const [index, result] of list.entries()) {
+      const btn = kept.get(result.id) ?? createFilmButton(result);
+      updateFilmButton(btn, result, index, current);
+      next.push(btn);
+    }
+    thumbs.replaceChildren(...next);
   }
 
   function renderViewer() {
