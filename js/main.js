@@ -814,8 +814,9 @@ async function img2imgResult(resultId, { strength, noise, variation = false } = 
 
   await activateDraft(draft, {
     selectedResultId: result.id,
+    autoStart: variation,
     message: variation
-      ? '已新建生成变体批次：默认 Strength 0.8 / Noise 0.1，可调整后点「开始」发送'
+      ? '正在生成 3 张变体：加上原图共 4 张候选'
       : '已新建图生图批次：可调整 Strength / Noise，点「开始」发送',
   });
 }
@@ -967,7 +968,7 @@ async function vibeTransferResult(resultId, { informationExtracted, strength } =
  * @param {{ message?: string|null, selectedResultId?: string|null }} [options]
  *   `selectedResultId`：切过去后查看器显示哪条结果（cloneResult 显示来源图；importFromPng 传 null 显示空态）。
  */
-async function activateDraft(draft, { message = null, selectedResultId = null } = {}) {
+async function activateDraft(draft, { message = null, selectedResultId = null, autoStart = false } = {}) {
   if (engine.running) {
     engine.stop();
     await engine.waitForIdle();
@@ -996,6 +997,7 @@ async function activateDraft(draft, { message = null, selectedResultId = null } 
   shell.render();
 
   if (message) toast(message);
+  if (autoStart) await startFresh();
 }
 
 /**

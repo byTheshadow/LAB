@@ -763,15 +763,25 @@ input[type="checkbox"] {
 .prompt-add-group {
   width: 28px;
   height: 28px;
-  color: var(--blue-ink);
-  border-color: var(--line-strong);
-  background: rgba(255, 255, 255, 0.58);
+  color: #fff;
+  border-color: rgba(38, 50, 77, 0.72);
+  background: var(--ink);
+  box-shadow: 0 5px 12px -8px rgba(38, 50, 77, 0.9);
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
+    transform 140ms var(--ease);
 }
 
 .prompt-add-group:hover {
-  color: var(--blue-ink);
-  background: var(--blue-tint);
-  border-color: var(--blue);
+  color: #fff;
+  background: #1f2a42;
+  border-color: #1f2a42;
+  box-shadow: 0 8px 16px -9px rgba(38, 50, 77, 0.95);
+  transform: translateY(-1px) scale(1.08);
+}
+
+.prompt-add-group:active {
+  transform: translateY(0) scale(0.98);
 }
 
 /* 全屏提示词编辑：容器级浮层，沿用弹窗的圆角 / 阴影 / 玻璃舞台，不新增颜色 */
@@ -1881,6 +1891,8 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .viewer-side-action {
+  position: relative;
+  isolation: isolate;
   width: 100%;
   min-height: 34px;
   padding: 6px 8px;
@@ -1888,6 +1900,57 @@ input[type="range"]::-moz-range-thumb {
   white-space: normal;
   line-height: 1.25;
   text-align: center;
+  overflow: visible;
+  transform-origin: center;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease), color var(--dur) var(--ease),
+    transform 160ms var(--ease);
+}
+
+.viewer-side-action::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -3px;
+  border: 1px solid rgba(91, 134, 255, 0.32);
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.88);
+}
+
+.viewer-side-action:hover,
+.viewer-side-action:focus-visible {
+  color: var(--blue-ink);
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(91, 134, 255, 0.62);
+  box-shadow: 0 12px 24px -14px rgba(63, 99, 217, 0.8);
+  transform: translateY(-3px) scale(1.045);
+}
+
+.viewer-side-action:hover::after,
+.viewer-side-action:focus-visible::after {
+  animation: viewer-action-ripple 1.2s var(--ease) infinite;
+}
+
+.viewer-side-action svg {
+  transition: transform 160ms var(--ease);
+}
+
+.viewer-side-action:hover svg,
+.viewer-side-action:focus-visible svg {
+  transform: translateY(-1px) scale(1.1) rotate(-5deg);
+}
+
+@keyframes viewer-action-ripple {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.14);
+  }
 }
 
 .viewer-side-action svg {
@@ -1896,6 +1959,19 @@ input[type="range"]::-moz-range-thumb {
 
 .viewer-side-action.is-danger {
   color: var(--red-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viewer-side-action,
+  .viewer-side-action svg,
+  .prompt-add-group {
+    transition: none;
+    transform: none;
+  }
+
+  .viewer-side-action::after {
+    animation: none !important;
+  }
 }
 
 /* 工具条与元信息 */

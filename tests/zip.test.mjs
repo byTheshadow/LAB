@@ -105,9 +105,9 @@ test('createZip：单文件也能被独立读取器读回', () => {
   assert.equal(entries[0].crc, 0, '空文件的 CRC 是 0');
 });
 
-test('zipFileName：形如 绘境-结果-20261210-1305.zip', () => {
-  const name = zipFileName('绘境-结果', new Date(2026, 11, 10, 13, 5, 0));
-  assert.equal(name, '绘境-结果-20261210-1305.zip');
+test('zipFileName：形如 梦境-结果-20261210-1305.zip', () => {
+  const name = zipFileName('梦境-结果', new Date(2026, 11, 10, 13, 5, 0));
+  assert.equal(name, '梦境-结果-20261210-1305.zip');
   // 个位数补零
   assert.match(zipFileName('x', new Date(2026, 0, 2, 3, 4, 0)), /^x-20260102-0304\.zip$/);
 });

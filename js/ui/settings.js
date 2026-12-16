@@ -64,7 +64,7 @@ export function createSettingsView(app) {
       h(
         'p',
         { class: 'hint' },
-        '官方 Key 来自官网 Account → Get Persistent API Token（前缀 pst-）；第三方端点用它自己发放的 Key，不要求前缀。Key 只存在本浏览器；如果你把基地址或代理指向第三方，它会看到 Key。',
+        '官方 Key 来自官网 Account → Get Persistent API Token（前缀 pst-）；Key 只存在本浏览器。',
       ),
       h('div', { class: 'row-2' }, field('API Key', keyInput)),
       h('div', { class: 'btn-row', style: { display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' } }, show, remember),
@@ -130,16 +130,12 @@ export function createSettingsView(app) {
       if (result.info.mode === 'direct') parts.push('直连');
       if (result.info.mode === 'template') parts.push('代理（{url} 模板）');
       if (result.info.mode === 'prefix') parts.push('代理（路径前缀）');
-      if (!result.info.official) parts.push('非官方端点');
       previewNote.textContent = parts.join(' · ');
 
       const warnings = [];
       if (isLocalBaseUrl(result.info.base)) {
         warnings.push('这是本机地址：如果指向 tools/serve.mjs 的 mock，生成的是测试色块，不是 NovelAI 真图。');
-      } else if (!result.info.official) {
-        warnings.push('Key 与 prompt 会发送到这个端点，请确认你信任它。');
       }
-      if (result.info.viaProxy) warnings.push('代理会看到你的 Key 与 prompt。');
       warnLine.textContent = warnings.join(' ');
     }
 
@@ -195,9 +191,9 @@ export function createSettingsView(app) {
       h(
         'p',
         { class: 'hint' },
-        '两个地址分开：基地址决定请求发往哪里（官方 / 第三方 / 自建 / mock）；代理决定是否再套一层跨域转发。连接测试与出图走同一条解析路径。',
+        '两个地址分开：基地址决定请求发往哪里，代理决定是否再套一层跨域转发。连接测试与出图走同一条解析路径。',
       ),
-      field('API 基地址', apiInput, '默认 https://image.novelai.net。第三方 NAI 兼容服务填它的根地址。'),
+      field('API 基地址', apiInput, '默认 https://image.novelai.net。'),
       field(
         '跨域代理（可选）',
         proxyInput,

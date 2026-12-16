@@ -26,7 +26,7 @@ export const LIBRARY_TYPE_LABELS = {
 };
 
 export const LIBRARY_EXPORT_META = {
-  app: '绘境实验室',
+  app: '梦境实验室',
   kind: 'library',
   version: 1,
 };
@@ -176,10 +176,10 @@ export function serializeLibraryExport(library, options = {}) {
   return JSON.stringify(buildLibraryExport(library, options), null, 2);
 }
 
-/** 导出文件名：`绘境-库-YYYYMMDD-HHmm.json`。 */
+/** 导出文件名：`梦境-库-YYYYMMDD-HHmm.json`。 */
 export function libraryExportFileName(date = new Date()) {
   const pad = (n) => String(n).padStart(2, '0');
-  return `绘境-库-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(
+  return `梦境-库-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(
     date.getHours(),
   )}${pad(date.getMinutes())}.json`;
 }

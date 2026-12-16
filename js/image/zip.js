@@ -121,8 +121,8 @@ export function createZip(entries, { date = new Date() } = {}) {
   return concat([...localParts, ...centralParts, end]);
 }
 
-/** 批量下载的文件名：`绘境-结果-YYYYMMDD-HHmm.zip`。 */
-export function zipFileName(prefix = '绘境-结果', date = new Date()) {
+/** 批量下载的文件名：`梦境-结果-YYYYMMDD-HHmm.zip`。 */
+export function zipFileName(prefix = '梦境-结果', date = new Date()) {
   const pad = (n) => String(n).padStart(2, '0');
   return `${prefix}-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(
     date.getHours(),

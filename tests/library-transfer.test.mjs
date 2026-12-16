@@ -120,7 +120,7 @@ test('buildLibraryExport：带元信息、四类库都在、深拷贝不改原�
   const library = sampleLibrary();
   const out = buildLibraryExport(library, { now: Date.UTC(2026, 11, 15, 2, 47) });
 
-  assert.equal(out.app, '绘境实验室');
+  assert.equal(out.app, '梦境实验室');
   assert.equal(out.kind, 'library');
   assert.equal(out.version, 1);
   assert.equal(out.exportedAt, '2026-12-15T02:47:00.000Z');
@@ -391,13 +391,13 @@ test('导出 → JSON → 导入 往返：四类条目、id 与时间戳都保�
   assert.deepEqual(db.data.fragments, library.fragments);
 });
 
-test('libraryExportFileName：固定时间格式为 绘境-库-YYYYMMDD-HHmm.json', () => {
+test('libraryExportFileName：固定时间格式为 梦境-库-YYYYMMDD-HHmm.json', () => {
   assert.equal(
     libraryExportFileName(new Date(2026, 11, 15, 10, 47)),
-    '绘境-库-20261215-1047.json',
+    '梦境-库-20261215-1047.json',
   );
   assert.equal(
     libraryExportFileName(new Date(2026, 0, 5, 9, 3)),
-    '绘境-库-20260105-0903.json',
+    '梦境-库-20260105-0903.json',
   );
 });

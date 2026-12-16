@@ -1,7 +1,7 @@
 /**
  * 顶栏 + 视图切换 + 轻提示 + 弹窗。
  *
- * 视觉：绘境实验室的轻玻璃舞台。玻璃只出现在顶栏之外的面板与弹窗；
+ * 视觉：梦境实验室的轻玻璃舞台。玻璃只出现在顶栏之外的面板与弹窗；
  * 顶栏保持透明，靠胶囊 tab 与真实状态 chip 站住。
  */
 
@@ -96,7 +96,7 @@ export function createShell(app) {
     'div',
     { class: 'brand' },
     brandMark(38),
-    h('div', { class: 'brand-text' }, h('strong', {}, '绘境实验室'), h('small', {}, '生图工作台')),
+    h('div', { class: 'brand-text' }, h('strong', {}, '梦境实验室'), h('small', {}, '生图工作台')),
   );
 
   const chips = h('div', { class: 'chips' });
@@ -137,7 +137,7 @@ export function createShell(app) {
       const local = isLocalBaseUrl(baseUrl);
       chips.appendChild(
         chip({
-          text: local ? 'MOCK 测试图' : '第三方端点',
+          text: local ? 'MOCK 测试图' : '自定义端点',
           tone: 'is-warn',
           title: local
             ? '当前基地址是本机 mock：生成的是测试色块，不是 NovelAI 真图。去设置改回 https://image.novelai.net。'

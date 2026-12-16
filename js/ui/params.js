@@ -1018,7 +1018,7 @@ export function createParamsView(app) {
             'div',
             { class: 'hint' },
             shared.variation
-              ? '来源：已有结果；沿用原提示词，默认 Strength 0.8 / Noise 0.1。'
+              ? '来源：已有结果；一次生成 3 张变体（加上原图共 4 张候选），默认 Strength 0.8 / Noise 0.1。'
               : '这批次会把来源结果作为底图发送；原图与原记录不改。',
           ),
           makeImageRange('strength', 'Strength（改变程度）', '越低越接近底图；越高越允许提示词改动构图。', sourceStrength),

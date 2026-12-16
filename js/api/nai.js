@@ -333,7 +333,7 @@ export function createNaiClient(options) {
       const kind = parsed.kind ?? kindForStatus(response.status);
       const message =
         response.status === 404 && !parsed.html
-          ? '该端点没有 /user/subscription（第三方端点常见），可以继续出图，但无法确认账号信息'
+          ? '该端点没有 /user/subscription，可以继续出图，但无法确认账号信息'
           : httpErrorMessage(response.status, parsed.bodyMessage);
       throw new NaiError(message, {
         kind,

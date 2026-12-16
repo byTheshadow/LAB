@@ -744,7 +744,7 @@ export function createResultsView(app) {
       : [
           resultSideButton(
             '生成变体',
-            '用这张结果直接创建 Generate Variations：沿用原提示词，默认 Strength 0.8 / Noise 0.1',
+            '点击后直接生成 3 张变体；加上当前原图共 4 张候选，默认 Strength 0.8 / Noise 0.1',
             ICONS.plus,
             () => app.actions.variationsResult(result.id),
           ),

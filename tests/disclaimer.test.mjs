@@ -57,7 +57,7 @@ test('更新日期两边一致，且是完整日期', async () => {
   const md = await readFile(mdPath, 'utf8');
   assert.equal(DISCLAIMER.updated, '2026-12-11');
   assert.ok(md.includes(DISCLAIMER.updated), '免责声明.md 的最后更新日期与站内不一致');
-  assert.match(disclaimerMeta(), /绘境实验室 · 作者 shadow · 最后更新 2026-12-11/);
+  assert.match(disclaimerMeta(), /梦境实验室 · 作者 shadow · 最后更新 2026-12-11/);
 });
 
 test('外链都是 https，且指向可核对的出处', () => {

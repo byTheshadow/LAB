@@ -173,7 +173,8 @@ export function batchFromResult(
     shared.variation = Boolean(variation);
     shared.img2imgStrength = clampImg2ImgValue(img2img?.strength, 'strength') ?? IMG2IMG.strength.default;
     shared.img2imgNoise = clampImg2ImgValue(img2img?.noise, 'noise') ?? IMG2IMG.noise.default;
-    shared.samplesPerRequest = 1;
+    // 官方 Generate Variations 一次请求 3 张；加上当前保留的原图，界面上就是 4 张候选。
+    shared.samplesPerRequest = variation ? 3 : 1;
   }
   if (hasMask) {
     shared.maskBlob = maskBlob;

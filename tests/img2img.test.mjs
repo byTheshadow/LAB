@@ -171,5 +171,5 @@ test('生成变体使用图生图语义并固定官方默认 Strength / Noise', 
   assert.equal(variation.shared.imageSourceResultId, result.id);
   assert.equal(variation.shared.img2imgStrength, 0.8);
   assert.equal(variation.shared.img2imgNoise, 0.1);
-  assert.equal(variation.shared.samplesPerRequest, 1);
+  assert.equal(variation.shared.samplesPerRequest, 3);
 });
