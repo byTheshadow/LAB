@@ -22,6 +22,7 @@ import {
   FURRY_DATASET_TAG,
 } from '../config/models.js';
 import { IMG2IMG, clampImg2ImgValue } from '../config/img2img.js';
+import { clampInpaintStrength, inpaintModelId } from '../config/inpaint.js';
 
 /** 质量后缀插入点：官方把 `teXt:` / `Text:` 块放在最后，质量词插在它前面。 */
 const TEXT_BLOCK_RE = /\bte?xt\s*:/i;
@@ -266,6 +267,16 @@ export function buildRequest({ batch, group, task, lib = {} }) {
   // 第一阶段图生图只接受已落库的 Blob（从已有结果发起）；任意本地文件上传另行接入。
   const image = task?.imageBlob ?? shared.imageBlob ?? null;
   const hasImage = Boolean(image && typeof image.arrayBuffer === 'function' && image.size > 0);
+  const mask = task?.maskBlob ?? shared.maskBlob ?? null;
+  const hasMask = Boolean(mask && typeof mask.arrayBuffer === 'function' && mask.size > 0);
+  const isInfill = shared.imageMode === 'infill' || hasMask;
+  if (isInfill && (!hasImage || !hasMask)) {
+    throw new PayloadError('局部重绘需要同时提供底图和遮罩');
+  }
+  const requestModelId = isInfill ? inpaintModelId(model.id) : model.id;
+  if (isInfill && !requestModelId) {
+    throw new PayloadError(`${model.label} 暂不支持局部重绘`);
+  }
 
   const seed = Number(task?.seed);
   if (!Number.isInteger(seed) || seed < 0 || seed > LIMITS.maxSeed) {
@@ -369,8 +380,15 @@ export function buildRequest({ batch, group, task, lib = {} }) {
 
   if (hasImage) {
     parameters.image = image;
-    parameters.strength = clampImg2ImgValue(shared.img2imgStrength, 'strength') ?? IMG2IMG.strength.default;
-    parameters.noise = clampImg2ImgValue(shared.img2imgNoise, 'noise') ?? IMG2IMG.noise.default;
+    if (isInfill) {
+      const strength = clampInpaintStrength(shared.inpaintStrength);
+      parameters.mask = mask;
+      parameters.inpaintImg2ImgStrength = strength;
+      if (strength !== 1) parameters.img2img = { strength, color_correct: true };
+    } else {
+      parameters.strength = clampImg2ImgValue(shared.img2imgStrength, 'strength') ?? IMG2IMG.strength.default;
+      parameters.noise = clampImg2ImgValue(shared.img2imgNoise, 'noise') ?? IMG2IMG.noise.default;
+    }
     // 第一阶段保持单张，避免把同一底图重复上传并放大请求体。
     parameters.n_samples = 1;
   }
@@ -386,8 +404,8 @@ export function buildRequest({ batch, group, task, lib = {} }) {
 
   return {
     input: positive,
-    model: model.id,
-    action: hasImage ? 'img2img' : 'generate',
+    model: requestModelId,
+    action: isInfill ? 'infill' : hasImage ? 'img2img' : 'generate',
     parameters,
     use_new_shared_trial: true,
   };

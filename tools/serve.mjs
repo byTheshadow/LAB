@@ -367,6 +367,13 @@ async function handleGenerate(req, res, url) {
     sendJson(res, 400, { message: 'img2img request is missing image part' });
     return;
   }
+  if (
+    part.action === 'infill' &&
+    (part.parameters?.image !== 'image' || part.parameters?.mask !== 'mask' || !fields?.has('image') || !fields?.has('mask'))
+  ) {
+    sendJson(res, 400, { message: 'infill request requires image and mask parts' });
+    return;
+  }
   // 只打印非敏感参数；绝不打印 token / prompt。
   const params = part.parameters && typeof part.parameters === 'object' ? part.parameters : {};
   const keys = ['model', 'steps', 'width', 'height', 'seed', 'sampler'];

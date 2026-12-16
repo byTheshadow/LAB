@@ -22,8 +22,18 @@ import {
 import { compareResults } from '../queue/results-compare.js';
 import { UPSCALE } from '../config/upscale.js';
 import { IMG2IMG, clampImg2ImgValue } from '../config/img2img.js';
+import { INPAINT, clampInpaintStrength } from '../config/inpaint.js';
+import { createInpaintMaskEditor } from '../image/inpaint-mask.js';
 
 const urlCache = new Map();
+
+function setRangeFill(input) {
+  const min = Number(input.min);
+  const max = Number(input.max);
+  const value = Number(input.value);
+  const percent = max > min ? ((value - min) / (max - min)) * 100 : 0;
+  input.style.setProperty('--v', `${percent}%`);
+}
 
 function urlFor(result) {
   if (!result?.blob) return '';
@@ -211,6 +221,70 @@ function openImg2ImgDialog(result, app) {
           void app.actions.img2imgResult(result.id, {
             strength: Number(strengthOutput.textContent),
             noise: Number(noiseOutput.textContent),
+          });
+        },
+      },
+    ],
+  });
+}
+
+function openInpaintDialog(result, app) {
+  const editor = createInpaintMaskEditor(result.blob);
+  const strengthOutput = h('output', {}, String(INPAINT.strength.default));
+  const errorNote = h('div', { class: 'error-text', hidden: true });
+  const strength = h('input', {
+    type: 'range',
+    min: INPAINT.strength.min,
+    max: INPAINT.strength.max,
+    step: INPAINT.strength.step,
+    value: INPAINT.strength.default,
+    'aria-label': '局部重绘 Strength',
+    oninput: (event) => {
+      const value = clampInpaintStrength(event.target.value);
+      strengthOutput.textContent = String(value);
+      setRangeFill(event.target);
+    },
+  });
+  setRangeFill(strength);
+  const body = h(
+    'div',
+    { class: 'stack inpaint-dialog' },
+    h('p', { class: 'break' }, '在图上画出要重绘的区域。未被蓝色遮罩覆盖的部分会尽量保留。'),
+    editor.body,
+    h(
+      'div',
+      { class: 'field' },
+      h('div', { class: 'field-label' }, 'Inpainting Strength', strengthOutput),
+      h('div', { class: 'range-row' }, strength),
+      h('div', { class: 'hint' }, '越低越接近遮罩下的原图；设为 1 时完全按提示词重绘遮罩区域。'),
+    ),
+    errorNote,
+  );
+  openDialog({
+    title: '局部重绘',
+    body,
+    width: 'min(760px, 96vw)',
+    actions: [
+      {
+        label: '新建局部重绘任务',
+        className: 'pri',
+        onClick: async (close) => {
+          if (!editor.hasMask()) {
+            errorNote.hidden = false;
+            errorNote.textContent = '请先在底图上画出至少一块遮罩区域。';
+            return;
+          }
+          const maskBlob = await editor.toBlob();
+          if (!maskBlob) {
+            errorNote.hidden = false;
+            errorNote.textContent = '遮罩导出失败，请重新画一次。';
+            return;
+          }
+          close();
+          editor.destroy();
+          void app.actions.inpaintResult(result.id, {
+            maskBlob,
+            strength: Number(strengthOutput.textContent),
           });
         },
       },
@@ -499,6 +573,19 @@ export function createResultsView(app) {
             },
           },
           '图生图 / 增强',
+        ),
+        h(
+          'button',
+          {
+            class: 'btn ghost small',
+            type: 'button',
+            title: '在这张结果上画遮罩，创建局部重绘批次',
+            onclick: () => {
+              close();
+              openInpaintDialog(result, app);
+            },
+          },
+          '局部重绘',
         ),
         h(
           'button',

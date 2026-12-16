@@ -15,6 +15,7 @@
 
 import { getModel, UC_PREFIX, modelIdFromSource } from '../config/models.js';
 import { IMG2IMG, clampImg2ImgValue } from '../config/img2img.js';
+import { INPAINT, clampInpaintStrength } from '../config/inpaint.js';
 import { newId } from '../data/db.js';
 import { BatchStatus } from './engine.js';
 
@@ -123,7 +124,16 @@ export function sharedFromResult(result, { mode = 'replay' } = {}) {
  */
 export function batchFromResult(
   result,
-  { mode = 'replay', id = newId, now = () => Date.now(), imageBlob = null, img2img = null } = {},
+  {
+    mode = 'replay',
+    id = newId,
+    now = () => Date.now(),
+    imageBlob = null,
+    maskBlob = null,
+    imageMode = null,
+    img2img = null,
+    inpaintStrength = null,
+  } = {},
 ) {
   if (!result || typeof result !== 'object') {
     throw new CloneResultError('没有可复制的结果快照。');
@@ -131,11 +141,18 @@ export function batchFromResult(
   const kind = normalizeMode(mode);
   const shared = sharedFromResult(result, { mode: kind });
   const hasImage = Boolean(imageBlob && typeof imageBlob.arrayBuffer === 'function' && imageBlob.size > 0);
+  const hasMask = Boolean(maskBlob && typeof maskBlob.arrayBuffer === 'function' && maskBlob.size > 0);
   if (hasImage) {
     shared.imageBlob = imageBlob;
     shared.imageSourceResultId = result.id ?? null;
     shared.img2imgStrength = clampImg2ImgValue(img2img?.strength, 'strength') ?? IMG2IMG.strength.default;
     shared.img2imgNoise = clampImg2ImgValue(img2img?.noise, 'noise') ?? IMG2IMG.noise.default;
+    shared.samplesPerRequest = 1;
+  }
+  if (hasMask) {
+    shared.maskBlob = maskBlob;
+    shared.imageMode = imageMode === 'infill' ? 'infill' : 'infill';
+    shared.inpaintStrength = clampInpaintStrength(inpaintStrength) ?? INPAINT.strength.default;
     shared.samplesPerRequest = 1;
   }
   const model = getModel(shared.model);
@@ -156,7 +173,7 @@ export function batchFromResult(
 
   return {
     id: id('batch'),
-    name: `${hasImage ? '图生图' : kind === 'replay' ? '复跑' : '复制'} · seed ${result.seed ?? '—'}`,
+    name: `${hasMask ? '局部重绘' : hasImage ? '图生图' : kind === 'replay' ? '复跑' : '复制'} · seed ${result.seed ?? '—'}`,
     createdAt: stamp,
     updatedAt: stamp,
     status: BatchStatus.draft,
@@ -164,14 +181,14 @@ export function batchFromResult(
     shared,
     groups: [group],
     origin: {
-      kind: hasImage ? 'img2img' : kind,
+      kind: hasMask ? 'infill' : hasImage ? 'img2img' : kind,
       resultId: result.id ?? null,
       batchId: result.batchId ?? null,
       taskId: result.taskId ?? null,
       seed: result.seed ?? null,
-      action: hasImage ? 'img2img' : null,
-      strength: hasImage ? shared.img2imgStrength : null,
-      noise: hasImage ? shared.img2imgNoise : null,
+      action: hasMask ? 'infill' : hasImage ? 'img2img' : null,
+      strength: hasMask ? shared.inpaintStrength : hasImage ? shared.img2imgStrength : null,
+      noise: hasImage && !hasMask ? shared.img2imgNoise : null,
     },
   };
 }

@@ -36,6 +36,7 @@ import { toast } from './shell.js';
 import { HELP, ucHelpFor, qualityHelpFor } from '../config/help.js';
 import { WARDROBE_FILTER_LABELS } from '../config/wardrobes.js';
 import { IMG2IMG, clampImg2ImgValue } from '../config/img2img.js';
+import { INPAINT, clampInpaintStrength } from '../config/inpaint.js';
 
 const QUALITY_LABELS = { standard: 'Standard', light: 'Light', none: 'None' };
 const UC_LABELS = { heavy: 'Heavy', light: 'Light', furryFocus: 'Furry Focus', humanFocus: 'Human Focus', none: 'None' };
@@ -792,7 +793,35 @@ export function createParamsView(app) {
     );
     wrapper.appendChild(h('div', { class: 'field' }, fieldLabel('模型', HELP.model), modelSelect));
 
-    if (shared.imageBlob) {
+    if (shared.maskBlob) {
+      const strengthOutput = h('output', {}, String(shared.inpaintStrength ?? INPAINT.strength.default));
+      const strengthInput = h('input', {
+        type: 'range',
+        min: INPAINT.strength.min,
+        max: INPAINT.strength.max,
+        step: INPAINT.strength.step,
+        value: clampInpaintStrength(shared.inpaintStrength),
+        'aria-label': '局部重绘 Strength',
+        oninput: (event) => {
+          const value = clampInpaintStrength(event.target.value);
+          shared.inpaintStrength = value;
+          strengthOutput.textContent = String(value);
+          setRangeFill(event.target);
+          app.actions.scheduleDraftSave();
+        },
+      });
+      setRangeFill(strengthInput);
+      wrapper.appendChild(
+        h(
+          'div',
+          { class: 'stack', style: { gap: '8px' } },
+          h('div', { class: 'field-label' }, '局部重绘底图'),
+          h('div', { class: 'hint' }, '这批次会把蓝色遮罩区域交给官方 Infill；未遮罩区域尽量保留。'),
+          h('div', { class: 'field' }, fieldLabel('Inpainting Strength', '越低越接近原图；1 表示完全按提示词重绘遮罩区域。'), h('div', { class: 'range-row' }, strengthInput, strengthOutput)),
+          h('div', { class: 'hint warn-text' }, '局部重绘可能消耗 Anlas；是否免费以官方扣费为准，本项目不估算金额。'),
+        ),
+      );
+    } else if (shared.imageBlob) {
       const sourceStrength = h('output', {}, String(shared.img2imgStrength ?? IMG2IMG.strength.default));
       const sourceNoise = h('output', {}, String(shared.img2imgNoise ?? IMG2IMG.noise.default));
       const makeImageRange = (field, label, helpText, output) => {

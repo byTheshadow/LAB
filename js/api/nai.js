@@ -171,11 +171,13 @@ export async function buildGenerationForm(payload) {
     parameters: payload?.parameters ? { ...payload.parameters } : payload?.parameters,
   };
   const form = new FormData();
-  const image = request.parameters?.image;
-  if (image && typeof image.arrayBuffer === 'function') {
-    const bytes = await image.arrayBuffer();
-    form.append('image', new Blob([bytes], { type: image.type || 'image/png' }));
-    request.parameters.image = 'image';
+  for (const field of ['image', 'mask']) {
+    const blob = request.parameters?.[field];
+    if (blob && typeof blob.arrayBuffer === 'function') {
+      const bytes = await blob.arrayBuffer();
+      form.append(field, new Blob([bytes], { type: blob.type || 'image/png' }));
+      request.parameters[field] = field;
+    }
   }
   form.append('request', new Blob([JSON.stringify(request)], { type: 'application/json' }));
   return form;

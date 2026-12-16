@@ -385,10 +385,11 @@ async function persistResult(task, response, batch) {
       promptSubmitted: task.promptSubmitted ?? '',
       negative: task.negative ?? '',
       params: task.paramsSnapshot ?? null,
-      action: batch.shared.imageBlob ? 'img2img' : 'generate',
+      action: batch.shared.maskBlob ? 'infill' : batch.shared.imageBlob ? 'img2img' : 'generate',
       sourceResultId: batch.shared.imageSourceResultId ?? null,
-      img2imgStrength: batch.shared.imageBlob ? Number(batch.shared.img2imgStrength) : null,
-      img2imgNoise: batch.shared.imageBlob ? Number(batch.shared.img2imgNoise) : null,
+      img2imgStrength: batch.shared.imageBlob && !batch.shared.maskBlob ? Number(batch.shared.img2imgStrength) : null,
+      img2imgNoise: batch.shared.imageBlob && !batch.shared.maskBlob ? Number(batch.shared.img2imgNoise) : null,
+      inpaintStrength: batch.shared.maskBlob ? Number(batch.shared.inpaintStrength) : null,
       qualityPresetId: batch.shared.qualityPresetId,
       ucPresetId: batch.shared.ucPresetId,
       modelMode: batch.shared.modelMode === 'furry' ? 'furry' : 'anime',
@@ -789,6 +790,42 @@ async function img2imgResult(resultId, { strength, noise } = {}) {
   await activateDraft(draft, {
     selectedResultId: result.id,
     message: '已新建图生图批次：可调整 Strength / Noise，点「开始」发送',
+  });
+}
+
+/** 从已有结果发起局部重绘：遮罩作为新批次 Blob 保存，原图与原记录不动。 */
+async function inpaintResult(resultId, { maskBlob, strength } = {}) {
+  const result = state.results.find((item) => item.id === resultId) ?? null;
+  if (!result?.blob) {
+    setNotice({ type: 'error', text: '这条结果没有可读取的图片，无法发起局部重绘。' });
+    return;
+  }
+  if (!maskBlob || typeof maskBlob.arrayBuffer !== 'function' || maskBlob.size <= 0) {
+    setNotice({ type: 'error', text: '没有生成有效遮罩，无法发起局部重绘。' });
+    return;
+  }
+  if (!String(result.mime ?? 'image/png').startsWith('image/')) {
+    setNotice({ type: 'error', text: '这条结果不是可用的图像文件，无法发起局部重绘。' });
+    return;
+  }
+
+  let draft;
+  try {
+    draft = batchFromResult(result, {
+      mode: 'copy',
+      imageBlob: result.blob,
+      maskBlob,
+      imageMode: 'infill',
+      inpaintStrength: strength,
+    });
+  } catch (error) {
+    setNotice({ type: 'error', text: error?.message ?? String(error) });
+    return;
+  }
+
+  await activateDraft(draft, {
+    selectedResultId: result.id,
+    message: '已新建局部重绘批次：可调整 Strength，点「开始」发送',
   });
 }
 
@@ -1447,6 +1484,7 @@ Object.assign(app.actions, {
   toggleViewerFollow,
   cloneResult,
   img2imgResult,
+  inpaintResult,
   upscaleResult,
   importFromPng,
   importArtistsFromPng,
@@ -1490,6 +1528,7 @@ async function boot() {
         task.negative = request.parameters.negative_prompt;
         task.paramsSnapshot = { ...request.parameters };
         delete task.paramsSnapshot.image;
+        delete task.paramsSnapshot.mask;
         return request;
       } catch (error) {
         if (error instanceof PayloadError) {

@@ -43,3 +43,4 @@ import './results-compare.test.mjs';
 import './zip-read.test.mjs';
 import './upscale.test.mjs';
 import './img2img.test.mjs';
+import './inpaint.test.mjs';

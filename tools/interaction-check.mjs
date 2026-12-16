@@ -804,6 +804,109 @@ async function main() {
   eq('图生图新结果 Noise', img2imgProbe?.result?.noise, 0.18);
   eq('图生图新结果有图片 Blob', img2imgProbe?.result?.hasBlob, true);
 
+  /* ---- 11. 官方能力：从已有结果发起局部重绘 / infill ---- */
+  const inpaintProbe = await evaluate(`
+    (async () => {
+      const state = window.__nai.state;
+      const sourceId = state.selectedResultId;
+      const source = state.results.find((item) => item.id === sourceId);
+      if (!source) return { error: '没有可用的局部重绘来源结果' };
+
+      const detailButton = [...document.querySelectorAll('.tools button')]
+        .find((b) => b.textContent.trim() === '回查');
+      if (!detailButton) return { error: '工具条里没有「回查」' };
+      detailButton.click();
+      const detailDeadline = Date.now() + 2000;
+      let detail = document.querySelector('.modal-backdrop');
+      while (!detail && Date.now() < detailDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        detail = document.querySelector('.modal-backdrop');
+      }
+      if (!detail) return { error: '回查弹窗未及时出现' };
+      const inpaintButton = [...detail.querySelectorAll('button')]
+        .find((b) => b.textContent.trim() === '局部重绘');
+      if (!inpaintButton) return { error: '回查弹窗里没有「局部重绘」' };
+      inpaintButton.click();
+
+      const dialogDeadline = Date.now() + 2000;
+      let dialog = document.querySelector('.modal-backdrop');
+      while (!dialog || !dialog.querySelector('.inpaint-mask-preview')) {
+        if (Date.now() >= dialogDeadline) return { error: '局部重绘弹窗未及时出现' };
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        dialog = document.querySelector('.modal-backdrop');
+      }
+      const maskCanvas = dialog.querySelector('.inpaint-mask-preview');
+      if (!maskCanvas) return { error: '局部重绘弹窗没有遮罩画布' };
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      const rect = maskCanvas.getBoundingClientRect();
+      const x = rect.left + rect.width * 0.5;
+      const y = rect.top + rect.height * 0.5;
+      maskCanvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x - 20, clientY: y }));
+      maskCanvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x + 20, clientY: y }));
+      maskCanvas.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: x + 20, clientY: y }));
+
+      const ranges = [...dialog.querySelectorAll('input[type="range"]')];
+      const strength = ranges.at(-1);
+      if (!strength) return { error: '局部重绘弹窗没有 Strength 控件' };
+      strength.value = '0.55';
+      strength.dispatchEvent(new Event('input', { bubbles: true }));
+      const start = [...dialog.querySelectorAll('.actions button')]
+        .find((b) => b.textContent.trim() === '新建局部重绘任务');
+      if (!start) return { error: '局部重绘弹窗没有新建按钮' };
+      start.click();
+      await new Promise((resolve) => setTimeout(resolve, 350));
+
+      const draft = window.__nai.state.batch;
+      const draftInfo = {
+        status: draft?.status ?? null,
+        origin: draft?.origin ?? null,
+        strength: draft?.shared?.inpaintStrength ?? null,
+        hasImage: Boolean(draft?.shared?.imageBlob),
+        hasMask: Boolean(draft?.shared?.maskBlob),
+        sourceResultId: draft?.shared?.imageSourceResultId ?? null,
+        modalClosed: !document.querySelector('.modal-backdrop'),
+      };
+      if (!draftInfo.hasMask) return { sourceId, draftInfo };
+
+      document.querySelector('.params-foot .btn.pri').click();
+      const deadline = Date.now() + 90000;
+      while (Date.now() < deadline) {
+        const current = window.__nai.state;
+        if (current.batch?.status === 'done' && current.results.length >= 8 && !current.engineRunning) break;
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+      const current = window.__nai.state;
+      const result = current.results[0];
+      return {
+        sourceId,
+        draftInfo,
+        status: current.batch?.status ?? null,
+        running: current.engineRunning,
+        resultCount: current.results.length,
+        result: result ? {
+          action: result.action ?? null,
+          sourceResultId: result.sourceResultId ?? null,
+          strength: result.inpaintStrength ?? null,
+          hasBlob: Boolean(result.blob),
+        } : null,
+      };
+    })()
+  `, { awaitPromise: true });
+
+  check('局部重绘入口能从回查弹窗打开', inpaintProbe?.draftInfo?.modalClosed === true, JSON.stringify(inpaintProbe?.error ?? inpaintProbe));
+  if (inpaintProbe?.draftInfo) {
+    eq('局部重绘草稿保存来源结果 ID', inpaintProbe.draftInfo.sourceResultId, inpaintProbe.sourceId);
+    eq('局部重绘草稿 Strength', inpaintProbe.draftInfo.strength, 0.55);
+    eq('局部重绘草稿保留底图 Blob', inpaintProbe.draftInfo.hasImage, true);
+    eq('局部重绘草稿保留遮罩 Blob', inpaintProbe.draftInfo.hasMask, true);
+    eq('局部重绘草稿 origin action', inpaintProbe.draftInfo.origin?.action, 'infill');
+  }
+  eq('局部重绘批次走完', inpaintProbe?.status, 'done');
+  eq('局部重绘新结果 action', inpaintProbe?.result?.action, 'infill');
+  eq('局部重绘新结果来源 ID', inpaintProbe?.result?.sourceResultId, inpaintProbe?.sourceId);
+  eq('局部重绘新结果 Strength', inpaintProbe?.result?.strength, 0.55);
+  eq('局部重绘新结果有图片 Blob', inpaintProbe?.result?.hasBlob, true);
+
   if (contextId) {
     try {
       await client.send('Target.disposeBrowserContext', { browserContextId: contextId });

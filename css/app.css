@@ -3389,3 +3389,67 @@ pre.text-block {
   }
 }
 
+/* — 局部重绘：一张真实底图 + 一层蓝色遮罩，画布本身不做玻璃卡片 — */
+.inpaint-editor {
+  min-width: 0;
+}
+
+.inpaint-canvas-wrap {
+  position: relative;
+  width: 100%;
+  max-height: 55vh;
+  overflow: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: #eef2fa;
+  overscroll-behavior: contain;
+}
+
+.inpaint-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+
+.inpaint-mask-preview {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.inpaint-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.inpaint-brush {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 180px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.inpaint-brush input {
+  flex: 1 1 auto;
+}
+
+.inpaint-brush output {
+  min-width: 28px;
+  color: var(--ink);
+  font-family: var(--mono);
+  text-align: right;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inpaint-canvas-wrap {
+    scroll-behavior: auto;
+  }
+}
+
