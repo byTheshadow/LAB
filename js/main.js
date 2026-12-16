@@ -16,6 +16,7 @@ import {
 import { buildRequest, PayloadError, validateShared } from './api/payload.js';
 import { normalizeBaseUrl, normalizeProxyUrl } from './api/endpoints.js';
 import { UPSCALE } from './config/upscale.js';
+import { preciseReferenceSupport } from './config/precise-reference.js';
 import { createNaiClient } from './api/nai.js';
 import { QueueEngine, BatchStatus, TaskStatus, recoverInterrupted } from './queue/engine.js';
 import { expandTasks, artistPool, wardrobePool, cloneBatchDraft, countImages, samplesPerRequest } from './queue/plan.js';
@@ -387,6 +388,15 @@ async function persistResult(task, response, batch) {
       params: task.paramsSnapshot ?? null,
       action: batch.shared.maskBlob ? 'infill' : batch.shared.imageBlob ? 'img2img' : 'generate',
       sourceResultId: batch.shared.imageSourceResultId ?? null,
+      referenceSourceResultId: batch.shared.referenceSourceResultId ?? null,
+      preciseReferenceType: batch.shared.referenceImageBlob ? batch.shared.preciseReferenceType ?? null : null,
+      preciseReferenceStrength: batch.shared.referenceImageBlob ? Number(batch.shared.preciseReferenceStrength) : null,
+      preciseReferenceFidelity:
+        batch.shared.referenceImageBlob && batch.shared.preciseReferenceFidelity != null
+          ? Number(batch.shared.preciseReferenceFidelity)
+          : null,
+      preciseReferencePreferSameOutfit:
+        batch.shared.referenceImageBlob ? Boolean(batch.shared.preciseReferencePreferSameOutfit) : null,
       img2imgStrength: batch.shared.imageBlob && !batch.shared.maskBlob ? Number(batch.shared.img2imgStrength) : null,
       img2imgNoise: batch.shared.imageBlob && !batch.shared.maskBlob ? Number(batch.shared.img2imgNoise) : null,
       inpaintStrength: batch.shared.maskBlob ? Number(batch.shared.inpaintStrength) : null,
@@ -826,6 +836,43 @@ async function inpaintResult(resultId, { maskBlob, strength } = {}) {
   await activateDraft(draft, {
     selectedResultId: result.id,
     message: '已新建局部重绘批次：可调整 Strength，点「开始」发送',
+  });
+}
+
+/** 从已有结果发起单张 Precise Reference：参考图作为独立 multipart 分片发送。 */
+async function preciseReferenceResult(
+  resultId,
+  { type, strength, fidelity, preferSameOutfit } = {},
+) {
+  const result = state.results.find((item) => item.id === resultId) ?? null;
+  if (!result?.blob) {
+    setNotice({ type: 'error', text: '这条结果没有可读取的图片，无法发起参考图任务。' });
+    return;
+  }
+  if (!String(result.mime ?? 'image/png').startsWith('image/')) {
+    setNotice({ type: 'error', text: '这条结果不是可用的图像文件，无法发起参考图任务。' });
+    return;
+  }
+  if (!preciseReferenceSupport(result.model)) {
+    setNotice({ type: 'error', text: 'Precise Reference 仅支持 V4.5 / V5，请先使用对应模型的结果。' });
+    return;
+  }
+
+  let draft;
+  try {
+    draft = batchFromResult(result, {
+      mode: 'copy',
+      referenceImageBlob: result.blob,
+      preciseReference: { type, strength, fidelity, preferSameOutfit },
+    });
+  } catch (error) {
+    setNotice({ type: 'error', text: error?.message ?? String(error) });
+    return;
+  }
+
+  await activateDraft(draft, {
+    selectedResultId: result.id,
+    message: '已新建 Precise Reference 批次：可调整类型与强度，点「开始」发送',
   });
 }
 
@@ -1485,6 +1532,7 @@ Object.assign(app.actions, {
   cloneResult,
   img2imgResult,
   inpaintResult,
+  preciseReferenceResult,
   upscaleResult,
   importFromPng,
   importArtistsFromPng,
@@ -1529,6 +1577,7 @@ async function boot() {
         task.paramsSnapshot = { ...request.parameters };
         delete task.paramsSnapshot.image;
         delete task.paramsSnapshot.mask;
+        delete task.paramsSnapshot.director_reference_images;
         return request;
       } catch (error) {
         if (error instanceof PayloadError) {

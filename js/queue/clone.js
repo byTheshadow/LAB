@@ -16,6 +16,11 @@
 import { getModel, UC_PREFIX, modelIdFromSource } from '../config/models.js';
 import { IMG2IMG, clampImg2ImgValue } from '../config/img2img.js';
 import { INPAINT, clampInpaintStrength } from '../config/inpaint.js';
+import {
+  clampPreciseReferenceValue,
+  preciseReferenceSupport,
+  preciseReferenceTypeFor,
+} from '../config/precise-reference.js';
 import { newId } from '../data/db.js';
 import { BatchStatus } from './engine.js';
 
@@ -133,6 +138,8 @@ export function batchFromResult(
     imageMode = null,
     img2img = null,
     inpaintStrength = null,
+    referenceImageBlob = null,
+    preciseReference = null,
   } = {},
 ) {
   if (!result || typeof result !== 'object') {
@@ -142,6 +149,12 @@ export function batchFromResult(
   const shared = sharedFromResult(result, { mode: kind });
   const hasImage = Boolean(imageBlob && typeof imageBlob.arrayBuffer === 'function' && imageBlob.size > 0);
   const hasMask = Boolean(maskBlob && typeof maskBlob.arrayBuffer === 'function' && maskBlob.size > 0);
+  const hasReference = Boolean(
+    referenceImageBlob && typeof referenceImageBlob.arrayBuffer === 'function' && referenceImageBlob.size > 0,
+  );
+  if (hasReference && (hasImage || hasMask)) {
+    throw new CloneResultError('参考图不能和底图或遮罩同时复制。');
+  }
   if (hasImage) {
     shared.imageBlob = imageBlob;
     shared.imageSourceResultId = result.id ?? null;
@@ -156,6 +169,26 @@ export function batchFromResult(
     shared.samplesPerRequest = 1;
   }
   const model = getModel(shared.model);
+  const referenceSupport = preciseReferenceSupport(model.id);
+  if (hasReference && !referenceSupport) {
+    throw new CloneResultError('当前模型不支持 Precise Reference，请切换到 V4.5 或 V5。');
+  }
+  if (hasReference) {
+    shared.referenceImageBlob = referenceImageBlob;
+    shared.referenceSourceResultId = result.id ?? null;
+    shared.preciseReferenceType = preciseReferenceTypeFor(model.id, preciseReference?.type);
+    shared.preciseReferenceStrength =
+      clampPreciseReferenceValue(preciseReference?.strength, 'strength', model.id) ??
+      referenceSupport.strength.default;
+    if (referenceSupport.fidelity) {
+      shared.preciseReferenceFidelity =
+        clampPreciseReferenceValue(preciseReference?.fidelity, 'fidelity', model.id) ??
+        referenceSupport.fidelity.default;
+    }
+    shared.preciseReferencePreferSameOutfit =
+      referenceSupport.preferSameOutfit && Boolean(preciseReference?.preferSameOutfit);
+    shared.samplesPerRequest = 1;
+  }
   const { negative } = extractNegative(result, model);
 
   const artistText = typeof result.artistText === 'string' ? result.artistText : '';
@@ -173,7 +206,7 @@ export function batchFromResult(
 
   return {
     id: id('batch'),
-    name: `${hasMask ? '局部重绘' : hasImage ? '图生图' : kind === 'replay' ? '复跑' : '复制'} · seed ${result.seed ?? '—'}`,
+    name: `${hasReference ? '参考图' : hasMask ? '局部重绘' : hasImage ? '图生图' : kind === 'replay' ? '复跑' : '复制'} · seed ${result.seed ?? '—'}`,
     createdAt: stamp,
     updatedAt: stamp,
     status: BatchStatus.draft,
@@ -181,14 +214,23 @@ export function batchFromResult(
     shared,
     groups: [group],
     origin: {
-      kind: hasMask ? 'infill' : hasImage ? 'img2img' : kind,
+      kind: hasReference ? 'precise-reference' : hasMask ? 'infill' : hasImage ? 'img2img' : kind,
       resultId: result.id ?? null,
       batchId: result.batchId ?? null,
       taskId: result.taskId ?? null,
       seed: result.seed ?? null,
-      action: hasMask ? 'infill' : hasImage ? 'img2img' : null,
-      strength: hasMask ? shared.inpaintStrength : hasImage ? shared.img2imgStrength : null,
+      action: hasReference ? 'generate' : hasMask ? 'infill' : hasImage ? 'img2img' : null,
+      strength: hasReference
+        ? shared.preciseReferenceStrength
+        : hasMask
+          ? shared.inpaintStrength
+          : hasImage
+            ? shared.img2imgStrength
+            : null,
       noise: hasImage && !hasMask ? shared.img2imgNoise : null,
+      referenceType: hasReference ? shared.preciseReferenceType : null,
+      referenceFidelity: hasReference ? shared.preciseReferenceFidelity ?? null : null,
+      preferSameOutfit: hasReference ? shared.preciseReferencePreferSameOutfit : null,
     },
   };
 }

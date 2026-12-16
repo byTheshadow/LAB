@@ -179,6 +179,21 @@ export async function buildGenerationForm(payload) {
       request.parameters[field] = field;
     }
   }
+  const referenceImages = request.parameters?.director_reference_images;
+  if (Array.isArray(referenceImages) && referenceImages.length > 0) {
+    const cached = [];
+    for (const [index, blob] of referenceImages.entries()) {
+      if (!blob || typeof blob.arrayBuffer !== 'function') {
+        throw new Error('参考图必须是可读取的 Blob');
+      }
+      const field = `director_ref_${index}`;
+      const bytes = await blob.arrayBuffer();
+      form.append(field, new Blob([bytes], { type: blob.type || 'image/png' }));
+      cached.push({ data: field });
+    }
+    request.parameters.director_reference_images_cached = cached;
+    delete request.parameters.director_reference_images;
+  }
   form.append('request', new Blob([JSON.stringify(request)], { type: 'application/json' }));
   return form;
 }

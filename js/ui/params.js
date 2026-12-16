@@ -37,6 +37,12 @@ import { HELP, ucHelpFor, qualityHelpFor } from '../config/help.js';
 import { WARDROBE_FILTER_LABELS } from '../config/wardrobes.js';
 import { IMG2IMG, clampImg2ImgValue } from '../config/img2img.js';
 import { INPAINT, clampInpaintStrength } from '../config/inpaint.js';
+import {
+  PRECISE_REFERENCE_TYPES,
+  clampPreciseReferenceValue,
+  preciseReferenceSupport,
+  preciseReferenceTypeFor,
+} from '../config/precise-reference.js';
 
 const QUALITY_LABELS = { standard: 'Standard', light: 'Light', none: 'None' };
 const UC_LABELS = { heavy: 'Heavy', light: 'Light', furryFocus: 'Furry Focus', humanFocus: 'Human Focus', none: 'None' };
@@ -793,7 +799,105 @@ export function createParamsView(app) {
     );
     wrapper.appendChild(h('div', { class: 'field' }, fieldLabel('模型', HELP.model), modelSelect));
 
-    if (shared.maskBlob) {
+    if (shared.referenceImageBlob) {
+      const referenceSupport = preciseReferenceSupport(shared.model);
+      const selectedType = preciseReferenceTypeFor(shared.model, shared.preciseReferenceType);
+      const typeSelect = selectEl(
+        (referenceSupport?.types ?? []).map((value) => ({
+          value,
+          label: PRECISE_REFERENCE_TYPES.find((item) => item.id === value)?.label ?? value,
+        })),
+        selectedType,
+        {
+          onchange: (event) => {
+            shared.preciseReferenceType = event.target.value;
+            app.actions.scheduleDraftSave();
+          },
+        },
+      );
+      const strengthOutput = h('output', {}, String(shared.preciseReferenceStrength ?? referenceSupport?.strength.default ?? 1));
+      const strengthInput = h('input', {
+        type: 'range',
+        min: referenceSupport?.strength.min ?? 0,
+        max: referenceSupport?.strength.max ?? 1,
+        step: referenceSupport?.strength.step ?? 0.05,
+        value: clampPreciseReferenceValue(shared.preciseReferenceStrength, 'strength', shared.model) ?? referenceSupport?.strength.default ?? 1,
+        'aria-label': '参考图 Strength',
+        oninput: (event) => {
+          const value = clampPreciseReferenceValue(event.target.value, 'strength', shared.model);
+          shared.preciseReferenceStrength = value;
+          strengthOutput.textContent = String(value);
+          setRangeFill(event.target);
+          app.actions.scheduleDraftSave();
+        },
+      });
+      setRangeFill(strengthInput);
+      const referenceFields = [
+        h('div', { class: 'field' }, fieldLabel('参考图类型', '第一阶段只从已有结果带入一张参考图。'), typeSelect),
+        h(
+          'div',
+          { class: 'field' },
+          fieldLabel('Strength', '参考图影响强度；V4.5 范围 0–1，V5 范围 0–5。'),
+          h('div', { class: 'range-row' }, strengthInput, strengthOutput),
+        ),
+      ];
+      if (referenceSupport?.fidelity) {
+        const fidelityOutput = h('output', {}, String(shared.preciseReferenceFidelity ?? referenceSupport.fidelity.default));
+        const fidelityInput = h('input', {
+          type: 'range',
+          min: referenceSupport.fidelity.min,
+          max: referenceSupport.fidelity.max,
+          step: referenceSupport.fidelity.step,
+          value: clampPreciseReferenceValue(shared.preciseReferenceFidelity, 'fidelity', shared.model) ?? referenceSupport.fidelity.default,
+          'aria-label': '参考图 Fidelity',
+          oninput: (event) => {
+            const value = clampPreciseReferenceValue(event.target.value, 'fidelity', shared.model);
+            shared.preciseReferenceFidelity = value;
+            fidelityOutput.textContent = String(value);
+            setRangeFill(event.target);
+            app.actions.scheduleDraftSave();
+          },
+        });
+        setRangeFill(fidelityInput);
+        referenceFields.push(
+          h(
+            'div',
+            { class: 'field' },
+            fieldLabel('Fidelity', 'V4.5 专属：越高越贴近参考图的细节与身份。'),
+            h('div', { class: 'range-row' }, fidelityInput, fidelityOutput),
+          ),
+        );
+      }
+      if (referenceSupport?.preferSameOutfit) {
+        referenceFields.push(
+          h(
+            'label',
+            { class: 'check-row' },
+            h('input', {
+              type: 'checkbox',
+              checked: Boolean(shared.preciseReferencePreferSameOutfit),
+              onchange: (event) => {
+                shared.preciseReferencePreferSameOutfit = event.target.checked;
+                app.actions.scheduleDraftSave();
+              },
+            }),
+            h('span', {}, 'Prefer same outfit · 尽量保持参考图服装'),
+          ),
+        );
+      }
+      wrapper.appendChild(
+        h(
+          'div',
+          { class: 'stack', style: { gap: '8px' } },
+          h('div', { class: 'field-label' }, 'Precise Reference 参考图'),
+          h('div', { class: 'hint' }, '来源：已有结果 · 单张 · 不支持本地任意上传或多图。'),
+          ...referenceFields,
+          referenceSupport
+            ? h('div', { class: 'hint warn-text' }, '参考图可能消耗 Anlas；实际扣费以官方返回为准，本项目不估算金额。')
+            : h('div', { class: 'hint error-text' }, '当前模型不支持参考图，请切换到 V4.5 或 V5。'),
+        ),
+      );
+    } else if (shared.maskBlob) {
       const strengthOutput = h('output', {}, String(shared.inpaintStrength ?? INPAINT.strength.default));
       const strengthInput = h('input', {
         type: 'range',

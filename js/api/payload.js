@@ -23,6 +23,13 @@ import {
 } from '../config/models.js';
 import { IMG2IMG, clampImg2ImgValue } from '../config/img2img.js';
 import { clampInpaintStrength, inpaintModelId } from '../config/inpaint.js';
+import {
+  PRECISE_REFERENCE,
+  clampPreciseReferenceValue,
+  directorReferenceDescription,
+  preciseReferenceSupport,
+  preciseReferenceTypeFor,
+} from '../config/precise-reference.js';
 
 /** 质量后缀插入点：官方把 `teXt:` / `Text:` 块放在最后，质量词插在它前面。 */
 const TEXT_BLOCK_RE = /\bte?xt\s*:/i;
@@ -269,6 +276,17 @@ export function buildRequest({ batch, group, task, lib = {} }) {
   const hasImage = Boolean(image && typeof image.arrayBuffer === 'function' && image.size > 0);
   const mask = task?.maskBlob ?? shared.maskBlob ?? null;
   const hasMask = Boolean(mask && typeof mask.arrayBuffer === 'function' && mask.size > 0);
+  const referenceImage = shared.referenceImageBlob ?? null;
+  const hasReference = Boolean(
+    referenceImage && typeof referenceImage.arrayBuffer === 'function' && referenceImage.size > 0,
+  );
+  const referenceSupport = preciseReferenceSupport(model.id);
+  if (hasReference && (hasImage || hasMask)) {
+    throw new PayloadError('参考图不能和图生图或局部重绘底图同时使用');
+  }
+  if (hasReference && !referenceSupport) {
+    throw new PayloadError(`${model.label} 暂不支持 Precise Reference（仅 V4.5 / V5）`);
+  }
   const isInfill = shared.imageMode === 'infill' || hasMask;
   if (isInfill && (!hasImage || !hasMask)) {
     throw new PayloadError('局部重绘需要同时提供底图和遮罩');
@@ -390,6 +408,32 @@ export function buildRequest({ batch, group, task, lib = {} }) {
       parameters.noise = clampImg2ImgValue(shared.img2imgNoise, 'noise') ?? IMG2IMG.noise.default;
     }
     // 第一阶段保持单张，避免把同一底图重复上传并放大请求体。
+    parameters.n_samples = 1;
+  }
+
+  if (hasReference) {
+    const type = preciseReferenceTypeFor(model.id, shared.preciseReferenceType);
+    const strength =
+      clampPreciseReferenceValue(shared.preciseReferenceStrength, 'strength', model.id) ??
+      referenceSupport.strength.default;
+    const description = directorReferenceDescription({
+      modelId: model.id,
+      type,
+      preferSameOutfit: Boolean(shared.preciseReferencePreferSameOutfit),
+    });
+    parameters.director_reference_images = [referenceImage];
+    parameters.director_reference_descriptions = [
+      { caption: { base_caption: description, char_captions: [] }, legacy_uc: false },
+    ];
+    parameters.director_reference_information_extracted = [PRECISE_REFERENCE.informationExtracted];
+    parameters.director_reference_strength_values = [strength];
+    if (referenceSupport.fidelity) {
+      const fidelity =
+        clampPreciseReferenceValue(shared.preciseReferenceFidelity, 'fidelity', model.id) ??
+        referenceSupport.fidelity.default;
+      parameters.director_reference_secondary_strength_values = [Number((1 - fidelity).toFixed(4))];
+    }
+    // 第一阶段只发送一张参考图，避免多图语义与成本未确认时产生歧义。
     parameters.n_samples = 1;
   }
 

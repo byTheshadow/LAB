@@ -23,6 +23,12 @@ import { compareResults } from '../queue/results-compare.js';
 import { UPSCALE } from '../config/upscale.js';
 import { IMG2IMG, clampImg2ImgValue } from '../config/img2img.js';
 import { INPAINT, clampInpaintStrength } from '../config/inpaint.js';
+import {
+  PRECISE_REFERENCE_TYPES,
+  clampPreciseReferenceValue,
+  preciseReferenceSupport,
+  preciseReferenceTypeFor,
+} from '../config/precise-reference.js';
 import { createInpaintMaskEditor } from '../image/inpaint-mask.js';
 
 const urlCache = new Map();
@@ -285,6 +291,119 @@ function openInpaintDialog(result, app) {
           void app.actions.inpaintResult(result.id, {
             maskBlob,
             strength: Number(strengthOutput.textContent),
+          });
+        },
+      },
+    ],
+  });
+}
+
+function openPreciseReferenceDialog(result, app) {
+  const support = preciseReferenceSupport(result?.model);
+  if (!support) {
+    toast('Precise Reference 仅支持 V4.5 / V5。');
+    return;
+  }
+  const type = h('select', { 'aria-label': '参考图类型' });
+  for (const value of support.types) {
+    const option = h(
+      'option',
+      { value },
+      PRECISE_REFERENCE_TYPES.find((item) => item.id === value)?.label ?? value,
+    );
+    type.appendChild(option);
+  }
+  type.value = preciseReferenceTypeFor(result.model, 'character');
+  const strengthOutput = h('output', {}, String(support.strength.default));
+  const strength = h('input', {
+    type: 'range',
+    min: support.strength.min,
+    max: support.strength.max,
+    step: support.strength.step,
+    value: support.strength.default,
+    'aria-label': '参考图 Strength',
+    oninput: (event) => {
+      const value = clampPreciseReferenceValue(event.target.value, 'strength', result.model);
+      strengthOutput.textContent = String(value);
+      setRangeFill(event.target);
+    },
+  });
+  setRangeFill(strength);
+  const fields = [
+    h('div', { class: 'field' }, h('div', { class: 'field-label' }, '参考图类型'), type),
+    h(
+      'div',
+      { class: 'field' },
+      h('div', { class: 'field-label' }, 'Strength', strengthOutput),
+      h('div', { class: 'range-row' }, strength),
+      h('div', { class: 'hint' }, support.family === 'v5' ? 'V5 范围 0–5。' : 'V4.5 范围 0–1。'),
+    ),
+  ];
+  let fidelity;
+  if (support.fidelity) {
+    const fidelityOutput = h('output', {}, String(support.fidelity.default));
+    fidelity = h('input', {
+      type: 'range',
+      min: support.fidelity.min,
+      max: support.fidelity.max,
+      step: support.fidelity.step,
+      value: support.fidelity.default,
+      'aria-label': '参考图 Fidelity',
+      oninput: (event) => {
+        const value = clampPreciseReferenceValue(event.target.value, 'fidelity', result.model);
+        fidelityOutput.textContent = String(value);
+        setRangeFill(event.target);
+      },
+    });
+    setRangeFill(fidelity);
+    fields.push(
+      h(
+        'div',
+        { class: 'field' },
+        h('div', { class: 'field-label' }, 'Fidelity', fidelityOutput),
+        h('div', { class: 'range-row' }, fidelity),
+        h('div', { class: 'hint' }, 'V4.5 专属；越高越贴近参考图细节。'),
+      ),
+    );
+  }
+  let preferSameOutfit = false;
+  if (support.preferSameOutfit) {
+    const outfit = h('input', {
+      type: 'checkbox',
+      checked: true,
+      onchange: (event) => {
+        preferSameOutfit = event.target.checked;
+      },
+    });
+    preferSameOutfit = true;
+    fields.push(
+      h('label', { class: 'check-row' }, outfit, h('span', {}, 'Prefer same outfit · 尽量保持参考图服装')),
+    );
+  }
+  const body = h(
+    'div',
+    { class: 'stack reference-dialog' },
+    h('p', { class: 'break' }, '从这张已有结果创建单张 Precise Reference 任务。原图、原批次与历史记录不会被覆盖。'),
+    h('div', { class: 'reference-preview-row' }, h('img', { class: 'reference-source-preview', src: urlFor(result), alt: '参考图来源预览' })),
+    ...fields,
+    h('div', { class: 'hint' }, '第一阶段只支持已有结果作为来源；不支持本地任意上传、多参考图或 Vibe Transfer。'),
+    h('div', { class: 'hint warn-text' }, '参考图可能消耗 Anlas；实际扣费以官方返回为准，本项目不估算金额。'),
+  );
+  openDialog({
+    title: '参考图 / Precise Reference',
+    body,
+    width: 'min(620px, 96vw)',
+    actions: [
+      {
+        label: '新建参考图任务',
+        className: 'pri',
+        onClick: (close) => {
+          close();
+          void app.actions.preciseReferenceResult(result.id, {
+            type: type.value,
+            strength: Number(strengthOutput.textContent),
+            fidelity: fidelity ? Number(fidelity.parentElement?.querySelector('output')?.textContent) : undefined,
+            preferSameOutfit,
           });
         },
       },
@@ -586,6 +705,19 @@ export function createResultsView(app) {
             },
           },
           '局部重绘',
+        ),
+        h(
+          'button',
+          {
+            class: 'btn ghost small',
+            type: 'button',
+            title: '用这张结果创建单张 Precise Reference 参考图批次（仅 V4.5 / V5）',
+            onclick: () => {
+              close();
+              openPreciseReferenceDialog(result, app);
+            },
+          },
+          '参考图',
         ),
         h(
           'button',

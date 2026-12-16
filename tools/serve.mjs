@@ -374,6 +374,13 @@ async function handleGenerate(req, res, url) {
     sendJson(res, 400, { message: 'infill request requires image and mask parts' });
     return;
   }
+  const referenceParts = part.parameters?.director_reference_images_cached;
+  if (Array.isArray(referenceParts) && referenceParts.length > 0) {
+    if (referenceParts.length !== 1 || !fields?.has('director_ref_0')) {
+      sendJson(res, 400, { message: 'precise reference request requires one director_ref_0 part' });
+      return;
+    }
+  }
   // 只打印非敏感参数；绝不打印 token / prompt。
   const params = part.parameters && typeof part.parameters === 'object' ? part.parameters : {};
   const keys = ['model', 'steps', 'width', 'height', 'seed', 'sampler'];

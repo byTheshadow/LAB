@@ -907,6 +907,101 @@ async function main() {
   eq('局部重绘新结果 Strength', inpaintProbe?.result?.strength, 0.55);
   eq('局部重绘新结果有图片 Blob', inpaintProbe?.result?.hasBlob, true);
 
+  /* ---- 12. 官方能力：从已有结果发起单张 Precise Reference ---- */
+  const referenceProbe = await evaluate(`
+    (async () => {
+      const state = window.__nai.state;
+      const sourceId = state.selectedResultId;
+      const source = state.results.find((item) => item.id === sourceId);
+      if (!source) return { error: '没有可用的参考图来源结果' };
+
+      const detailButton = [...document.querySelectorAll('.tools button')]
+        .find((b) => b.textContent.trim() === '回查');
+      if (!detailButton) return { error: '工具条里没有「回查」' };
+      detailButton.click();
+      const detail = document.querySelector('.modal-backdrop');
+      const referenceButton = [...detail.querySelectorAll('button')]
+        .find((b) => b.textContent.trim() === '参考图');
+      if (!referenceButton) return { error: '回查弹窗里没有「参考图」' };
+      referenceButton.click();
+
+      const dialog = document.querySelector('.modal-backdrop');
+      if (!dialog?.querySelector('.reference-source-preview')) return { error: '参考图弹窗没有来源预览' };
+      const select = dialog.querySelector('select[aria-label="参考图类型"]');
+      const ranges = [...dialog.querySelectorAll('input[type="range"]')];
+      const outfit = dialog.querySelector('input[type="checkbox"]');
+      if (!select || ranges.length !== 1 || !outfit) {
+        return { error: 'V5 参考图弹窗控件不完整', ranges: ranges.length, hasSelect: Boolean(select), hasOutfit: Boolean(outfit) };
+      }
+      select.value = 'characterAndStyle';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      ranges[0].value = '2.25';
+      ranges[0].dispatchEvent(new Event('input', { bubbles: true }));
+      outfit.checked = true;
+      outfit.dispatchEvent(new Event('change', { bubbles: true }));
+      const start = [...dialog.querySelectorAll('.actions button')]
+        .find((b) => b.textContent.trim() === '新建参考图任务');
+      if (!start) return { error: '参考图弹窗没有新建按钮' };
+      start.click();
+      await new Promise((resolve) => setTimeout(resolve, 350));
+
+      const draft = window.__nai.state.batch;
+      const draftInfo = {
+        status: draft?.status ?? null,
+        origin: draft?.origin ?? null,
+        type: draft?.shared?.preciseReferenceType ?? null,
+        strength: draft?.shared?.preciseReferenceStrength ?? null,
+        preferSameOutfit: draft?.shared?.preciseReferencePreferSameOutfit ?? null,
+        hasReference: Boolean(draft?.shared?.referenceImageBlob),
+        sourceResultId: draft?.shared?.referenceSourceResultId ?? null,
+        modalClosed: !document.querySelector('.modal-backdrop'),
+      };
+      if (!draftInfo.hasReference) return { sourceId, draftInfo };
+
+      document.querySelector('.params-foot .btn.pri').click();
+      const deadline = Date.now() + 90000;
+      while (Date.now() < deadline) {
+        const current = window.__nai.state;
+        if (current.batch?.status === 'done' && current.results.length >= 9 && !current.engineRunning) break;
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+      const current = window.__nai.state;
+      const result = current.results[0];
+      return {
+        sourceId,
+        draftInfo,
+        status: current.batch?.status ?? null,
+        running: current.engineRunning,
+        resultCount: current.results.length,
+        result: result ? {
+          action: result.action ?? null,
+          referenceSourceResultId: result.referenceSourceResultId ?? null,
+          type: result.preciseReferenceType ?? null,
+          strength: result.preciseReferenceStrength ?? null,
+          preferSameOutfit: result.preciseReferencePreferSameOutfit ?? null,
+          hasBlob: Boolean(result.blob),
+        } : null,
+      };
+    })()
+  `, { awaitPromise: true });
+
+  check('参考图入口能从回查弹窗打开', referenceProbe?.draftInfo?.modalClosed === true, JSON.stringify(referenceProbe?.error ?? referenceProbe));
+  if (referenceProbe?.draftInfo) {
+    eq('参考图草稿保存来源结果 ID', referenceProbe.draftInfo.sourceResultId, referenceProbe.sourceId);
+    eq('参考图草稿类型', referenceProbe.draftInfo.type, 'characterAndStyle');
+    eq('参考图草稿 Strength', referenceProbe.draftInfo.strength, 2.25);
+    eq('参考图草稿 Prefer same outfit', referenceProbe.draftInfo.preferSameOutfit, true);
+    eq('参考图草稿保留参考图 Blob', referenceProbe.draftInfo.hasReference, true);
+    eq('参考图草稿 origin action', referenceProbe.draftInfo.origin?.action, 'generate');
+  }
+  eq('参考图批次走完', referenceProbe?.status, 'done');
+  eq('参考图新结果 action', referenceProbe?.result?.action, 'generate');
+  eq('参考图新结果来源 ID', referenceProbe?.result?.referenceSourceResultId, referenceProbe?.sourceId);
+  eq('参考图新结果类型', referenceProbe?.result?.type, 'characterAndStyle');
+  eq('参考图新结果 Strength', referenceProbe?.result?.strength, 2.25);
+  eq('参考图新结果 Prefer same outfit', referenceProbe?.result?.preferSameOutfit, true);
+  eq('参考图新结果有图片 Blob', referenceProbe?.result?.hasBlob, true);
+
   if (contextId) {
     try {
       await client.send('Target.disposeBrowserContext', { browserContextId: contextId });
