@@ -17,6 +17,7 @@ import { buildRequest, PayloadError, validateShared } from './api/payload.js';
 import { normalizeBaseUrl, normalizeProxyUrl } from './api/endpoints.js';
 import { UPSCALE } from './config/upscale.js';
 import { preciseReferenceSupport } from './config/precise-reference.js';
+import { clampVibeValue, vibeTransferSupport } from './config/vibe.js';
 import { createNaiClient } from './api/nai.js';
 import { QueueEngine, BatchStatus, TaskStatus, recoverInterrupted } from './queue/engine.js';
 import { expandTasks, artistPool, wardrobePool, cloneBatchDraft, countImages, samplesPerRequest } from './queue/plan.js';
@@ -38,6 +39,7 @@ import {
   deleteBatch as dbDeleteBatch,
   remove as dbRemove,
 } from './data/db.js';
+import { getVibeEncoding, saveVibeEncoding } from './data/vibe-cache.js';
 import {
   loadSettings,
   saveSettings as persistSettings,
@@ -386,7 +388,13 @@ async function persistResult(task, response, batch) {
       promptSubmitted: task.promptSubmitted ?? '',
       negative: task.negative ?? '',
       params: task.paramsSnapshot ?? null,
-      action: batch.shared.maskBlob ? 'infill' : batch.shared.imageBlob ? 'img2img' : 'generate',
+      action: batch.shared.vibeEncoding
+        ? 'vibe-transfer'
+        : batch.shared.maskBlob
+          ? 'infill'
+          : batch.shared.imageBlob
+            ? 'img2img'
+            : 'generate',
       sourceResultId: batch.shared.imageSourceResultId ?? null,
       referenceSourceResultId: batch.shared.referenceSourceResultId ?? null,
       preciseReferenceType: batch.shared.referenceImageBlob ? batch.shared.preciseReferenceType ?? null : null,
@@ -397,6 +405,11 @@ async function persistResult(task, response, batch) {
           : null,
       preciseReferencePreferSameOutfit:
         batch.shared.referenceImageBlob ? Boolean(batch.shared.preciseReferencePreferSameOutfit) : null,
+      vibeSourceResultId: batch.shared.vibeSourceResultId ?? null,
+      vibeInformationExtracted: batch.shared.vibeEncoding
+        ? Number(batch.shared.vibeInformationExtracted)
+        : null,
+      vibeStrength: batch.shared.vibeEncoding ? Number(batch.shared.vibeStrength) : null,
       img2imgStrength: batch.shared.imageBlob && !batch.shared.maskBlob ? Number(batch.shared.img2imgStrength) : null,
       img2imgNoise: batch.shared.imageBlob && !batch.shared.maskBlob ? Number(batch.shared.img2imgNoise) : null,
       inpaintStrength: batch.shared.maskBlob ? Number(batch.shared.inpaintStrength) : null,
@@ -874,6 +887,68 @@ async function preciseReferenceResult(
     selectedResultId: result.id,
     message: '已新建 Precise Reference 批次：可调整类型与强度，点「开始」发送',
   });
+}
+
+/** 从已有结果编码一个 Vibe；同一源图 / 模型 / 参数命中本地 IndexedDB 时不再编码。 */
+async function vibeTransferResult(resultId, { informationExtracted, strength } = {}) {
+  const result = state.results.find((item) => item.id === resultId) ?? null;
+  if (!result?.blob) {
+    setNotice({ type: 'error', text: '这条结果没有可读取的图片，无法发起 Vibe Transfer。' });
+    return;
+  }
+  if (!String(result.mime ?? 'image/png').startsWith('image/')) {
+    setNotice({ type: 'error', text: '这条结果不是可用的图像文件，无法发起 Vibe Transfer。' });
+    return;
+  }
+  const support = vibeTransferSupport(result.model);
+  if (!support) {
+    setNotice({ type: 'error', text: 'Vibe Transfer 当前只支持 V4 / V4.5 结果。' });
+    return;
+  }
+  const info = clampVibeValue(informationExtracted, 'informationExtracted') ?? support.informationExtracted.default;
+  const vibeStrength = clampVibeValue(strength, 'strength') ?? support.strength.default;
+
+  try {
+    let cached = await getVibeEncoding({
+      sourceBlob: result.blob,
+      modelId: result.model,
+      informationExtracted: info,
+    });
+    let encoding = cached?.encoding;
+    if (!encoding) {
+      toast('正在首次编码 Vibe Transfer…');
+      const encoded = await nai.encodeVibe({
+        imageBlob: result.blob,
+        informationExtracted: info,
+        model: result.model,
+      });
+      encoding = encoded.encoding;
+      try {
+        cached = await saveVibeEncoding({
+          sourceBlob: result.blob,
+          modelId: result.model,
+          informationExtracted: info,
+          encoding,
+        });
+      } catch (error) {
+        console.warn('Vibe 编码已取得，但本地缓存写入失败', error);
+      }
+    }
+
+    const draft = batchFromResult(result, {
+      mode: 'copy',
+      vibeEncoding: encoding,
+      vibeTransfer: { informationExtracted: info, strength: vibeStrength },
+    });
+    await activateDraft(draft, {
+      selectedResultId: result.id,
+      message: cached?.cacheHit
+        ? '已复用本地 Vibe 编码：可调整 Strength，点「开始」发送'
+        : 'Vibe 已编码并写入本地缓存：可调整 Strength，点「开始」发送',
+    });
+  } catch (error) {
+    setNotice({ type: 'error', text: error?.message ?? String(error) });
+  }
 }
 
 /**
@@ -1434,6 +1509,25 @@ async function deleteResult(id) {
   toast('已删除本地结果');
 }
 
+/** 批量删除结果：只删本地图片与快照，查看器选择交给同一套回退状态机。 */
+async function deleteResults(ids) {
+  const wanted = new Set(Array.isArray(ids) ? ids : []);
+  const removed = state.results.filter((item) => wanted.has(item.id));
+  if (removed.length === 0) return 0;
+
+  for (const result of removed) {
+    await dbDeleteResult(result.id).catch(() => {});
+  }
+  const removedIds = new Set(removed.map((item) => item.id));
+  state.results = state.results.filter((item) => !removedIds.has(item.id));
+  if (state.selectedResultId && removedIds.has(state.selectedResultId)) {
+    applyViewer({ type: 'selection-lost', results: state.results });
+  }
+  resultsView.render();
+  toast(`已删除 ${removed.length} 张本地结果`);
+  return removed.length;
+}
+
 async function clearHistory() {
   const ok = await openModal({
     title: '清空全部结果图？',
@@ -1533,10 +1627,12 @@ Object.assign(app.actions, {
   img2imgResult,
   inpaintResult,
   preciseReferenceResult,
+  vibeTransferResult,
   upscaleResult,
   importFromPng,
   importArtistsFromPng,
   deleteResult,
+  deleteResults,
   clearHistory,
   reloadLibrary,
   saveLibraryItem,
@@ -1578,6 +1674,7 @@ async function boot() {
         delete task.paramsSnapshot.image;
         delete task.paramsSnapshot.mask;
         delete task.paramsSnapshot.director_reference_images;
+        delete task.paramsSnapshot.reference_image_multiple;
         return request;
       } catch (error) {
         if (error instanceof PayloadError) {

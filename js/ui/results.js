@@ -29,6 +29,7 @@ import {
   preciseReferenceSupport,
   preciseReferenceTypeFor,
 } from '../config/precise-reference.js';
+import { VIBE_TRANSFER, clampVibeValue, vibeTransferSupport } from '../config/vibe.js';
 import { createInpaintMaskEditor } from '../image/inpaint-mask.js';
 
 const urlCache = new Map();
@@ -411,6 +412,85 @@ function openPreciseReferenceDialog(result, app) {
   });
 }
 
+function openVibeTransferDialog(result, app) {
+  const support = vibeTransferSupport(result?.model);
+  if (!support) {
+    toast('Vibe Transfer 当前只支持 V4 / V4.5 结果。');
+    return;
+  }
+  const infoOutput = h('output', {}, String(support.informationExtracted.default));
+  const info = h('input', {
+    type: 'range',
+    min: VIBE_TRANSFER.informationExtracted.min,
+    max: VIBE_TRANSFER.informationExtracted.max,
+    step: VIBE_TRANSFER.informationExtracted.step,
+    value: VIBE_TRANSFER.informationExtracted.default,
+    'aria-label': 'Information Extracted',
+    oninput: (event) => {
+      const value = clampVibeValue(event.target.value, 'informationExtracted');
+      infoOutput.textContent = String(value);
+      setRangeFill(event.target);
+    },
+  });
+  setRangeFill(info);
+
+  const strengthOutput = h('output', {}, String(support.strength.default));
+  const strength = h('input', {
+    type: 'range',
+    min: VIBE_TRANSFER.strength.min,
+    max: VIBE_TRANSFER.strength.max,
+    step: VIBE_TRANSFER.strength.step,
+    value: support.strength.default,
+    'aria-label': 'Vibe Transfer Strength',
+    oninput: (event) => {
+      const value = clampVibeValue(event.target.value, 'strength');
+      strengthOutput.textContent = String(value);
+      setRangeFill(event.target);
+    },
+  });
+  setRangeFill(strength);
+
+  const body = h(
+    'div',
+    { class: 'stack vibe-dialog' },
+    h('p', { class: 'break' }, '把这张已有结果编码成 Vibe Transfer 参考，创建一个新的生成批次。原图与历史记录不会被覆盖。'),
+    h('div', { class: 'reference-preview-row' }, h('img', { class: 'reference-source-preview', src: urlFor(result), alt: 'Vibe Transfer 来源预览' })),
+    h(
+      'div',
+      { class: 'field' },
+      h('div', { class: 'field-label' }, 'Information Extracted', infoOutput),
+      h('div', { class: 'range-row' }, info),
+      h('div', { class: 'hint' }, '决定从源图提取多少信息；同一源图、模型与此值会复用本地编码缓存。'),
+    ),
+    h(
+      'div',
+      { class: 'field' },
+      h('div', { class: 'field-label' }, 'Strength', strengthOutput),
+      h('div', { class: 'range-row' }, strength),
+      h('div', { class: 'hint' }, '控制生成结果受 Vibe 影响的程度，之后仍可在批次参数中调整。'),
+    ),
+    h('div', { class: 'hint' }, '首阶段支持已有结果、单个 Vibe、V4 / V4.5；首次编码可能产生官方编码费用，命中本地缓存则跳过编码。'),
+  );
+  openDialog({
+    title: 'Vibe Transfer',
+    body,
+    width: 'min(620px, 96vw)',
+    actions: [
+      {
+        label: '编码并新建任务',
+        className: 'pri',
+        onClick: (close) => {
+          close();
+          void app.actions.vibeTransferResult(result.id, {
+            informationExtracted: Number(infoOutput.textContent),
+            strength: Number(strengthOutput.textContent),
+          });
+        },
+      },
+    ],
+  });
+}
+
 /**
  * 查 alpha LSB（§3.4 第 7 项）：回答「这张图到底带不带 stealth_pngcomp」。
  * 只读，不改图、不下载、不动记录。
@@ -448,6 +528,8 @@ export function createResultsView(app) {
   const tools = h('div', { class: 'tools' });
   const meta = h('div', { class: 'meta' });
   const film = h('div', { class: 'filmstrip' });
+  const selectedResultIds = new Set();
+  let selectionMode = false;
 
   /* ---- 结果筛选 / 搜索（§3.7 第 3 项） ---- */
   const filter = emptyResultFilter();
@@ -550,6 +632,51 @@ export function createResultsView(app) {
       ? `筛选中 · ${matched.length} / ${all.length} 张`
       : `共 ${all.length} 张`;
     clearFilterButton.disabled = !isFilterActive(filter);
+  }
+
+  function syncSelectedIds() {
+    const existing = new Set(results().map((item) => item.id));
+    for (const id of selectedResultIds) {
+      if (!existing.has(id)) selectedResultIds.delete(id);
+    }
+  }
+
+  function enterSelectionMode() {
+    selectionMode = true;
+    selectedResultIds.clear();
+    render();
+  }
+
+  function leaveSelectionMode() {
+    selectionMode = false;
+    selectedResultIds.clear();
+    render();
+  }
+
+  function toggleResultSelection(id) {
+    if (selectedResultIds.has(id)) selectedResultIds.delete(id);
+    else selectedResultIds.add(id);
+    render();
+  }
+
+  function selectVisibleResults() {
+    for (const result of filtered()) selectedResultIds.add(result.id);
+    render();
+  }
+
+  async function deleteSelectedResults() {
+    const ids = [...selectedResultIds].filter((id) => results().some((item) => item.id === id));
+    if (ids.length === 0) return;
+    const ok = await openModal({
+      title: `删除选中的 ${ids.length} 张结果？`,
+      body: '只删本地保存的图片与快照，不影响 NovelAI 侧记录。',
+      confirmLabel: '删除所选',
+      danger: true,
+    });
+    if (!ok) return;
+    selectionMode = false;
+    selectedResultIds.clear();
+    await app.actions.deleteResults(ids);
   }
 
   function applyFilterChange() {
@@ -719,6 +846,21 @@ export function createResultsView(app) {
           },
           '参考图',
         ),
+        vibeTransferSupport(result.model)
+          ? h(
+              'button',
+              {
+                class: 'btn ghost small',
+                type: 'button',
+                title: '用这张 V4 / V4.5 结果创建单个 Vibe Transfer 批次；编码会按源图与参数缓存',
+                onclick: () => {
+                  close();
+                  openVibeTransferDialog(result, app);
+                },
+              },
+              'Vibe Transfer',
+            )
+          : null,
         h(
           'button',
           {
@@ -1303,6 +1445,7 @@ export function createResultsView(app) {
     clear(film);
     const all = results();
     const list = filtered();
+    syncSelectedIds();
     if (all.length === 0) {
       film.appendChild(h('span', { class: 'film-empty' }, '结果会按完成顺序排在这里。'));
       return;
@@ -1312,25 +1455,64 @@ export function createResultsView(app) {
       return;
     }
     const current = selected();
+    const thumbs = h('div', { class: 'film-thumbs' });
     for (const result of list) {
       const active = result.id === current?.id;
-      film.appendChild(
+      const picked = selectedResultIds.has(result.id);
+      thumbs.appendChild(
         h(
           'button',
           {
-            class: `film ${active ? 'is-on' : ''}`.trim(),
+            class: `film ${active ? 'is-on' : ''} ${picked ? 'is-picked' : ''}`.trim(),
             type: 'button',
             title: `seed ${result.seed} · ${app.state.modelLabel(result.model ?? '')}${
               result.upscale ? ` · 放大 ${result.upscale.factor ?? UPSCALE.factor}×` : ''
             } · ${formatDate(result.createdAt)}`,
-            'aria-label': `查看结果 seed ${result.seed}${result.upscale ? '（放大）' : ''}`,
-            'aria-pressed': active ? 'true' : 'false',
-            onclick: () => app.actions.selectResult(result.id),
+            'aria-label': `${selectionMode ? picked ? '取消选择' : '选择' : '查看'}结果 seed ${result.seed}${result.upscale ? '（放大）' : ''}`,
+            'aria-pressed': selectionMode ? picked ? 'true' : 'false' : active ? 'true' : 'false',
+            onclick: () => (selectionMode ? toggleResultSelection(result.id) : app.actions.selectResult(result.id)),
           },
           h('img', { src: urlFor(result), alt: '', loading: 'lazy' }),
+          selectionMode ? h('span', { class: 'film-select-mark', 'aria-hidden': 'true' }, picked ? '✓' : '') : null,
         ),
       );
     }
+    film.appendChild(thumbs);
+    const selectedCount = selectedResultIds.size;
+    film.appendChild(
+      h(
+        'div',
+        { class: 'film-selection-bar' },
+        selectionMode ? h('span', { class: 'film-selection-count' }, `已选 ${selectedCount} 张`) : null,
+        selectionMode
+          ? h('button', { class: 'btn ghost small', type: 'button', onclick: selectVisibleResults }, '全选当前筛选')
+          : null,
+        selectionMode
+          ? h('button', { class: 'btn ghost small', type: 'button', onclick: leaveSelectionMode }, '取消选择')
+          : h(
+              'button',
+              {
+                class: 'btn ghost small',
+                type: 'button',
+                title: '选择多张结果后一次删除',
+                onclick: enterSelectionMode,
+              },
+              '多选删除',
+            ),
+        selectionMode
+          ? h(
+              'button',
+              {
+                class: 'btn danger small',
+                type: 'button',
+                disabled: selectedCount === 0,
+                onclick: () => void deleteSelectedResults(),
+              },
+              '删除所选',
+            )
+          : null,
+      ),
+    );
   }
 
   function renderViewer() {

@@ -381,6 +381,13 @@ async function handleGenerate(req, res, url) {
       return;
     }
   }
+  const vibeParts = part.parameters?.reference_image_multiple_cached;
+  if (Array.isArray(vibeParts) && vibeParts.length > 0) {
+    if (vibeParts.length !== 1 || !fields?.has('ref_multiple_0')) {
+      sendJson(res, 400, { message: 'Vibe Transfer request requires one ref_multiple_0 part' });
+      return;
+    }
+  }
   // 只打印非敏感参数；绝不打印 token / prompt。
   const params = part.parameters && typeof part.parameters === 'object' ? part.parameters : {};
   const keys = ['model', 'steps', 'width', 'height', 'seed', 'sampler'];
@@ -463,6 +470,32 @@ async function handleGenerate(req, res, url) {
   }
 }
 
+async function handleEncodeVibe(req, res, url) {
+  if (req.method !== 'POST') return sendError(res, 405, 'method not allowed');
+  const fail = getFailStatus(req, url.searchParams);
+  if (fail) return sendFailure(req, res, fail);
+  let body;
+  try {
+    body = await readBody(req, 64 * 1024 * 1024);
+  } catch (err) {
+    if (!res.headersSent) sendError(res, err.statusCode || 400, 'bad request body');
+    return;
+  }
+  const fields = parseMultipartFields(req.headers['content-type'], body);
+  if (!fields) return sendJson(res, 400, { message: 'expected multipart/form-data' });
+  const image = fields.get('image');
+  const model = (fields.get('model') ?? Buffer.alloc(0)).toString('utf8');
+  const info = (fields.get('information_extracted') ?? Buffer.alloc(0)).toString('utf8');
+  if (!image || image.length === 0) return sendJson(res, 400, { message: 'Vibe image is required' });
+  if (!model || !info) return sendJson(res, 400, { message: 'Vibe model and information_extracted are required' });
+  // Mock 只返回稳定的二进制编码；真实端点返回的也是编码 Blob，客户端会转成 base64。
+  const encoding = Buffer.from(`mock-vibe:${model}:${info}:${image.length}`, 'utf8');
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Content-Length', encoding.length);
+  res.writeHead(200);
+  res.end(encoding);
+}
+
 async function handleUpscale(req, res, url) {
   if (req.method !== 'POST') return sendError(res, 405, 'method not allowed');
   const fail = getFailStatus(req, url.searchParams);
@@ -476,11 +509,12 @@ async function handleUpscale(req, res, url) {
   }
   const fields = parseMultipartFields(req.headers['content-type'], body);
   if (!fields) return sendJson(res, 400, { statusCode: 400, message: 'expected multipart/form-data' });
+  const part = parseRequestPart(req.headers['content-type'], body);
+  if (!part) return sendJson(res, 400, { statusCode: 400, message: 'multipart request must contain a request JSON field' });
   const image = fields.get('image');
-  const model = (fields.get('model') ?? Buffer.alloc(0)).toString('utf8');
-  const blur = (fields.get('declared_blur_sigma') ?? Buffer.alloc(0)).toString('utf8');
-  if (model !== 'nai-diffusion-5-curated') return sendError(res, 400, `unexpected model: ${model}`);
-  if (blur !== '0') return sendError(res, 400, `unexpected declared_blur_sigma: ${blur}`);
+  if (part.image !== 'image') return sendError(res, 400, `unexpected request image reference: ${part.image}`);
+  if (part.model !== 'nai-diffusion-5-curated') return sendError(res, 400, `unexpected model: ${part.model}`);
+  if (part.declared_blur_sigma !== 0) return sendError(res, 400, `unexpected declared_blur_sigma: ${part.declared_blur_sigma}`);
   if (!image || image.length < 24 || image.readUInt32BE(0) !== 0x89504e47) {
     return sendError(res, 400, 'expected PNG image');
   }
@@ -547,6 +581,7 @@ async function route(req, res, url, root) {
   if (url.pathname === '/__hold') return handleHold(req, res, url);
   if (url.pathname === '/user/subscription') return handleSubscription(req, res, url);
   if (url.pathname === '/ai/generate-image-stream') return handleGenerate(req, res, url);
+  if (url.pathname === '/ai/encode-vibe') return handleEncodeVibe(req, res, url);
   if (url.pathname === '/ai/upscale') return handleUpscale(req, res, url);
   if (url.pathname === '/proxy') return handleProxy(req, res, url, root);
   return serveStatic(req, res, url, root);

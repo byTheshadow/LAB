@@ -43,6 +43,7 @@ import {
   preciseReferenceSupport,
   preciseReferenceTypeFor,
 } from '../config/precise-reference.js';
+import { clampVibeValue, vibeTransferSupport } from '../config/vibe.js';
 
 const QUALITY_LABELS = { standard: 'Standard', light: 'Light', none: 'None' };
 const UC_LABELS = { heavy: 'Heavy', light: 'Light', furryFocus: 'Furry Focus', humanFocus: 'Human Focus', none: 'None' };
@@ -799,7 +800,43 @@ export function createParamsView(app) {
     );
     wrapper.appendChild(h('div', { class: 'field' }, fieldLabel('模型', HELP.model), modelSelect));
 
-    if (shared.referenceImageBlob) {
+    if (shared.vibeEncoding) {
+      const vibeSupport = vibeTransferSupport(shared.model);
+      const strengthOutput = h('output', {}, String(shared.vibeStrength ?? vibeSupport?.strength.default ?? 0.6));
+      const strengthInput = h('input', {
+        type: 'range',
+        min: vibeSupport?.strength.min ?? 0,
+        max: vibeSupport?.strength.max ?? 1,
+        step: vibeSupport?.strength.step ?? 0.05,
+        value: clampVibeValue(shared.vibeStrength, 'strength') ?? vibeSupport?.strength.default ?? 0.6,
+        'aria-label': 'Vibe Transfer Strength',
+        oninput: (event) => {
+          const value = clampVibeValue(event.target.value, 'strength');
+          shared.vibeStrength = value;
+          strengthOutput.textContent = String(value);
+          setRangeFill(event.target);
+          app.actions.scheduleDraftSave();
+        },
+      });
+      setRangeFill(strengthInput);
+      wrapper.appendChild(
+        h(
+          'div',
+          { class: 'stack', style: { gap: '8px' } },
+          h('div', { class: 'field-label' }, 'Vibe Transfer 参考'),
+          h('div', { class: 'hint' }, `来源：已有结果 · Information Extracted ${shared.vibeInformationExtracted ?? 1} · 编码已缓存`),
+          h(
+            'div',
+            { class: 'field' },
+            fieldLabel('Strength', '控制 Vibe 对生成结果的影响程度；调整它不会重新编码。'),
+            h('div', { class: 'range-row' }, strengthInput, strengthOutput),
+          ),
+          vibeSupport
+            ? h('div', { class: 'hint' }, '同一源图、模型与 Information Extracted 会复用本地编码；换模型或提取值会使用另一条缓存。')
+            : h('div', { class: 'hint error-text' }, '当前模型不支持 Vibe Transfer，请切换到 V4 或 V4.5。'),
+        ),
+      );
+    } else if (shared.referenceImageBlob) {
       const referenceSupport = preciseReferenceSupport(shared.model);
       const selectedType = preciseReferenceTypeFor(shared.model, shared.preciseReferenceType);
       const typeSelect = selectEl(

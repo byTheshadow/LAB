@@ -30,6 +30,7 @@ import {
   preciseReferenceSupport,
   preciseReferenceTypeFor,
 } from '../config/precise-reference.js';
+import { clampVibeValue, vibeTransferSupport } from '../config/vibe.js';
 
 /** 质量后缀插入点：官方把 `teXt:` / `Text:` 块放在最后，质量词插在它前面。 */
 const TEXT_BLOCK_RE = /\bte?xt\s*:/i;
@@ -281,11 +282,20 @@ export function buildRequest({ batch, group, task, lib = {} }) {
     referenceImage && typeof referenceImage.arrayBuffer === 'function' && referenceImage.size > 0,
   );
   const referenceSupport = preciseReferenceSupport(model.id);
+  const vibeEncoding = typeof shared.vibeEncoding === 'string' ? shared.vibeEncoding : '';
+  const hasVibe = Boolean(vibeEncoding);
+  const vibeSupport = vibeTransferSupport(model.id);
   if (hasReference && (hasImage || hasMask)) {
     throw new PayloadError('参考图不能和图生图或局部重绘底图同时使用');
   }
   if (hasReference && !referenceSupport) {
     throw new PayloadError(`${model.label} 暂不支持 Precise Reference（仅 V4.5 / V5）`);
+  }
+  if (hasVibe && !vibeSupport) {
+    throw new PayloadError(`${model.label} 暂不支持 Vibe Transfer（当前只接入 V4 / V4.5）`);
+  }
+  if (hasVibe && (hasImage || hasMask || hasReference)) {
+    throw new PayloadError('Vibe Transfer 不能和图生图、局部重绘或 Precise Reference 同时使用');
   }
   const isInfill = shared.imageMode === 'infill' || hasMask;
   if (isInfill && (!hasImage || !hasMask)) {
@@ -434,6 +444,15 @@ export function buildRequest({ batch, group, task, lib = {} }) {
       parameters.director_reference_secondary_strength_values = [Number((1 - fidelity).toFixed(4))];
     }
     // 第一阶段只发送一张参考图，避免多图语义与成本未确认时产生歧义。
+    parameters.n_samples = 1;
+  }
+
+  if (hasVibe) {
+    parameters.reference_image_multiple = [vibeEncoding];
+    parameters.reference_strength_multiple = [
+      clampVibeValue(shared.vibeStrength, 'strength') ?? vibeSupport.strength.default,
+    ];
+    // 编码时的 Information Extracted 由缓存键固定；生成请求只需要编码和强度。
     parameters.n_samples = 1;
   }
 

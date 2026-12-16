@@ -373,6 +373,53 @@ async function main() {
   eq('删后计数回到「共 3 张」', afterDelete.count, '共 3 张');
   check('删后清除按钮禁用、不再筛选中', afterDelete.clearDisabled === true && afterDelete.query === '' && afterDelete.model === 'all' && afterDelete.date === 'all', JSON.stringify({ dis: afterDelete.clearDisabled, q: afterDelete.query, m: afterDelete.model, d: afterDelete.date }));
 
+  /* ⑨ 胶片底部多选删除：选择模式只改勾选，不抢查看器；删除前二次确认。 */
+  const multiDelete = await evaluate(`
+    (async () => {
+      const before = window.__nai.state.results.length;
+      const enter = [...document.querySelectorAll('.film-selection-bar button')]
+        .find((b) => b.textContent.trim() === '多选删除');
+      if (!enter) return { error: '没有「多选删除」按钮' };
+      enter.click();
+      const films = [...document.querySelectorAll('.filmstrip .film')];
+      if (films.length < 2) return { error: '可选结果不足 2 张', films: films.length };
+      films[0].click();
+      films[1].click();
+      const selected = [...document.querySelectorAll('.filmstrip .film')]
+        .filter((item) => item.getAttribute('aria-pressed') === 'true').length;
+      const count = document.querySelector('.film-selection-count')?.textContent ?? '';
+      const deleteButton = [...document.querySelectorAll('.film-selection-bar button')]
+        .find((b) => b.textContent.trim() === '删除所选');
+      if (!deleteButton) return { error: '没有「删除所选」按钮', selected, count };
+      deleteButton.click();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const modal = document.querySelector('.modal-backdrop');
+      const title = modal?.querySelector('h2')?.textContent ?? '';
+      const confirm = [...(modal?.querySelectorAll('button') ?? [])]
+        .find((b) => b.textContent.trim() === '删除所选');
+      if (!confirm) return { error: '批量删除没有确认按钮', title, selected, count };
+      confirm.click();
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline && window.__nai.state.results.length !== before - 2) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return {
+        before,
+        after: window.__nai.state.results.length,
+        selected,
+        count,
+        title,
+        selectionBar: Boolean(document.querySelector('.film-selection-bar')),
+      };
+    })()
+  `, { awaitPromise: true });
+  check('多选删除入口存在', !multiDelete?.error, JSON.stringify(multiDelete));
+  eq('多选删除选中两张', multiDelete?.selected, 2);
+  eq('多选删除计数文案', multiDelete?.count, '已选 2 张');
+  check('多选删除有明确确认标题', multiDelete?.title === '删除选中的 2 张结果？', multiDelete?.title ?? '');
+  eq('多选删除结果数量减少两张', multiDelete?.after, (multiDelete?.before ?? 0) - 2);
+  check('批量删除后工具条仍在胶片底部', multiDelete?.selectionBar === true, JSON.stringify(multiDelete));
+
   if (ctx?.browserContextId) {
     try {
       await client.send('Target.disposeBrowserContext', { browserContextId: ctx.browserContextId });

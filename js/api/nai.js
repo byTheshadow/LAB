@@ -10,6 +10,7 @@ import { resolveEndpoint, isOfficialBaseUrl, normalizeBaseUrl } from './endpoint
 import { consumeImageStream, StreamError, sniffImageMime } from './stream.js';
 import { UPSCALE } from '../config/upscale.js';
 import { readZipEntries } from '../image/zip-read.js';
+import { sha256Hex } from '../data/vibe-cache.js';
 
 const TIER_LABELS = { 0: 'Free', 1: 'Tablet', 2: 'Scroll', 3: 'Opus' };
 
@@ -194,6 +195,30 @@ export async function buildGenerationForm(payload) {
     request.parameters.director_reference_images_cached = cached;
     delete request.parameters.director_reference_images;
   }
+  const vibeEncodings = request.parameters?.reference_image_multiple;
+  if (Array.isArray(vibeEncodings) && vibeEncodings.length > 0) {
+    const cached = [];
+    for (const [index, encoding] of vibeEncodings.entries()) {
+      if (typeof encoding !== 'string' || !encoding) {
+        throw new Error('Vibe Transfer 编码必须是非空字符串');
+      }
+      const field = `ref_multiple_${index}`;
+      const raw = encoding.replace(/^data:[^;]+;base64,/, '');
+      let bytes;
+      try {
+        const binary = typeof atob === 'function'
+          ? atob(raw)
+          : Buffer.from(raw, 'base64').toString('binary');
+        bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+      } catch (error) {
+        throw new Error(`Vibe Transfer 编码不是有效的 base64：${error?.message ?? error}`);
+      }
+      form.append(field, new Blob([bytes], { type: 'application/octet-stream' }));
+      cached.push({ cache_secret_key: await sha256Hex(encoding), data: field });
+    }
+    request.parameters.reference_image_multiple_cached = cached;
+    delete request.parameters.reference_image_multiple;
+  }
   form.append('request', new Blob([JSON.stringify(request)], { type: 'application/json' }));
   return form;
 }
@@ -345,8 +370,8 @@ export function createNaiClient(options) {
   /**
    * 独立放大（POST /ai/upscale，固定 4×）。
    *
-   * 请求字段严格按官方 bundle：image（PNG Blob）/ model = nai-diffusion-5-curated /
-   * declared_blur_sigma = 0；不发送 width / height / scale。
+   * 请求形状严格按官方 bundle：image（PNG Blob）作为 multipart 分片，另外附带
+   * request JSON（image: "image" / model / declared_blur_sigma）；不发送 width / height / scale。
    * 响应是 ZIP，里面是 image*.png；这里只取 PNG，不引第三方解压库。
    * @param {Blob} imageBlob
    * @param {{ signal?: AbortSignal }} [options]
@@ -371,8 +396,19 @@ export function createNaiClient(options) {
 
     const form = new FormData();
     form.append('image', new Blob([sourceBytes], { type: 'image/png' }));
-    form.append('model', UPSCALE.model);
-    form.append('declared_blur_sigma', String(UPSCALE.declaredBlurSigma));
+    form.append(
+      'request',
+      new Blob(
+        [
+          JSON.stringify({
+            image: 'image',
+            model: UPSCALE.model,
+            declared_blur_sigma: UPSCALE.declaredBlurSigma,
+          }),
+        ],
+        { type: 'application/json' },
+      ),
+    );
 
     const response = await request(
       url,
@@ -440,6 +476,75 @@ export function createNaiClient(options) {
       official: isOfficialBaseUrl(apiBaseUrl),
       url,
     };
+  }
+
+  /**
+   * V4 / V4.5 Vibe Transfer 编码。返回官方编码 Blob 的 base64 表示，
+   * 供本地缓存和后续 multipart 的 ref_multiple_N 分片复用。
+   */
+  async function encodeVibe({ imageBlob, informationExtracted, maskBlob = null, model, signal } = {}) {
+    const { apiBaseUrl, proxyUrl, token } = readSettings();
+    assertToken(token);
+    if (!imageBlob || typeof imageBlob.arrayBuffer !== 'function' || !imageBlob.size) {
+      throw new NaiError('没有可编码的 Vibe 源图', { kind: 'input' });
+    }
+    if (!model) throw new NaiError('Vibe Transfer 缺少模型', { kind: 'input' });
+    const info = Number(informationExtracted);
+    if (!Number.isFinite(info) || info < 0 || info > 1) {
+      throw new NaiError('Information Extracted 必须在 0–1', { kind: 'input' });
+    }
+    const sourceBytes = await imageBlob.arrayBuffer();
+    const form = new FormData();
+    form.append('image', new Blob([sourceBytes], { type: imageBlob.type || 'image/png' }));
+    if (maskBlob && typeof maskBlob.arrayBuffer === 'function' && maskBlob.size > 0) {
+      form.append('mask', new Blob([await maskBlob.arrayBuffer()], { type: maskBlob.type || 'image/png' }));
+    }
+    form.append('information_extracted', String(info));
+    form.append('model', String(model));
+
+    const correlationId = createCorrelationId(random);
+    const url = resolveEndpoint({ baseUrl: apiBaseUrl, proxyUrl, path: PATHS.encodeVibe });
+    const response = await request(
+      url,
+      {
+        method: 'POST',
+        headers: authHeaders(token, correlationId),
+        body: form,
+        cache: 'no-store',
+        mode: 'cors',
+      },
+      signal,
+    );
+    if (!response.ok) {
+      const parsed = await parseErrorResponse(response);
+      const kind = parsed.kind ?? kindForStatus(response.status);
+      throw new NaiError(httpErrorMessage(response.status, parsed.bodyMessage), {
+        kind,
+        status: response.status,
+        correlationId,
+        detail: parsed.text,
+      });
+    }
+
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json')) {
+      const json = await response.json();
+      if (typeof json?.encoding !== 'string' || !json.encoding) {
+        throw new NaiError('Vibe 编码响应缺少 encoding', { kind: 'format', correlationId });
+      }
+      return { encoding: json.encoding, correlationId, viaProxy: Boolean(proxyUrl), official: isOfficialBaseUrl(apiBaseUrl), url };
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length === 0) throw new NaiError('Vibe 编码响应为空', { kind: 'format', correlationId });
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize)));
+    }
+    const encoding = typeof btoa === 'function'
+      ? btoa(binary)
+      : Buffer.from(bytes).toString('base64');
+    return { encoding, correlationId, viaProxy: Boolean(proxyUrl), official: isOfficialBaseUrl(apiBaseUrl), url };
   }
 
   /**
@@ -543,5 +648,5 @@ export function createNaiClient(options) {
     };
   }
 
-  return { testConnection, generate, upscale, readSettings };
+  return { testConnection, generate, encodeVibe, upscale, readSettings };
 }

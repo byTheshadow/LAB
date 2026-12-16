@@ -2013,16 +2013,41 @@ input[type="range"]::-moz-range-thumb {
 .filmstrip {
   flex: none;
   display: flex;
+  flex-direction: column;
   gap: 8px;
   padding: 10px 18px 14px;
   border-top: 1px solid var(--line);
   overflow-x: auto;
   min-height: 86px;
+  align-items: stretch;
+}
+
+.film-thumbs {
+  display: flex;
   align-items: center;
+  gap: 8px;
+  min-height: 66px;
+  overflow-x: auto;
+}
+
+.film-selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 28px;
+}
+
+.film-selection-count {
+  margin-right: auto;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
 }
 
 .film {
   flex: none;
+  position: relative;
   width: 50px;
   height: 66px;
   border-radius: 12px;
@@ -2050,6 +2075,26 @@ input[type="range"]::-moz-range-thumb {
 .film.is-on {
   border-color: var(--blue);
   box-shadow: 0 0 0 2px rgba(91, 134, 255, 0.35);
+}
+
+.film.is-picked {
+  border-color: var(--blue-ink);
+  box-shadow: 0 0 0 2px rgba(74, 112, 220, 0.28);
+}
+
+.film-select-mark {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--blue);
+  color: #fff;
+  font-size: 12px;
+  line-height: 17px;
+  text-align: center;
+  box-shadow: 0 1px 4px rgba(33, 53, 92, 0.28);
 }
 
 .film-empty {

@@ -21,6 +21,7 @@ import {
   preciseReferenceSupport,
   preciseReferenceTypeFor,
 } from '../config/precise-reference.js';
+import { clampVibeValue, vibeTransferSupport } from '../config/vibe.js';
 import { newId } from '../data/db.js';
 import { BatchStatus } from './engine.js';
 
@@ -140,6 +141,8 @@ export function batchFromResult(
     inpaintStrength = null,
     referenceImageBlob = null,
     preciseReference = null,
+    vibeEncoding = null,
+    vibeTransfer = null,
   } = {},
 ) {
   if (!result || typeof result !== 'object') {
@@ -152,8 +155,16 @@ export function batchFromResult(
   const hasReference = Boolean(
     referenceImageBlob && typeof referenceImageBlob.arrayBuffer === 'function' && referenceImageBlob.size > 0,
   );
+  const hasVibe = typeof vibeEncoding === 'string' && Boolean(vibeEncoding);
   if (hasReference && (hasImage || hasMask)) {
     throw new CloneResultError('参考图不能和底图或遮罩同时复制。');
+  }
+  const vibeSupport = vibeTransferSupport(shared.model);
+  if (hasVibe && !vibeSupport) {
+    throw new CloneResultError('当前模型不支持 Vibe Transfer，请切换到 V4 或 V4.5。');
+  }
+  if (hasVibe && (hasImage || hasMask || hasReference)) {
+    throw new CloneResultError('Vibe Transfer 不能和底图、遮罩或 Precise Reference 同时复制。');
   }
   if (hasImage) {
     shared.imageBlob = imageBlob;
@@ -189,6 +200,16 @@ export function batchFromResult(
       referenceSupport.preferSameOutfit && Boolean(preciseReference?.preferSameOutfit);
     shared.samplesPerRequest = 1;
   }
+  if (hasVibe) {
+    shared.vibeEncoding = vibeEncoding;
+    shared.vibeSourceResultId = result.id ?? null;
+    shared.vibeInformationExtracted =
+      clampVibeValue(vibeTransfer?.informationExtracted, 'informationExtracted') ??
+      vibeSupport.informationExtracted.default;
+    shared.vibeStrength =
+      clampVibeValue(vibeTransfer?.strength, 'strength') ?? vibeSupport.strength.default;
+    shared.samplesPerRequest = 1;
+  }
   const { negative } = extractNegative(result, model);
 
   const artistText = typeof result.artistText === 'string' ? result.artistText : '';
@@ -206,7 +227,7 @@ export function batchFromResult(
 
   return {
     id: id('batch'),
-    name: `${hasReference ? '参考图' : hasMask ? '局部重绘' : hasImage ? '图生图' : kind === 'replay' ? '复跑' : '复制'} · seed ${result.seed ?? '—'}`,
+    name: `${hasVibe ? 'Vibe Transfer' : hasReference ? '参考图' : hasMask ? '局部重绘' : hasImage ? '图生图' : kind === 'replay' ? '复跑' : '复制'} · seed ${result.seed ?? '—'}`,
     createdAt: stamp,
     updatedAt: stamp,
     status: BatchStatus.draft,
@@ -214,14 +235,16 @@ export function batchFromResult(
     shared,
     groups: [group],
     origin: {
-      kind: hasReference ? 'precise-reference' : hasMask ? 'infill' : hasImage ? 'img2img' : kind,
+      kind: hasVibe ? 'vibe-transfer' : hasReference ? 'precise-reference' : hasMask ? 'infill' : hasImage ? 'img2img' : kind,
       resultId: result.id ?? null,
       batchId: result.batchId ?? null,
       taskId: result.taskId ?? null,
       seed: result.seed ?? null,
-      action: hasReference ? 'generate' : hasMask ? 'infill' : hasImage ? 'img2img' : null,
-      strength: hasReference
-        ? shared.preciseReferenceStrength
+      action: hasVibe || hasReference ? 'generate' : hasMask ? 'infill' : hasImage ? 'img2img' : null,
+      strength: hasVibe
+        ? shared.vibeStrength
+        : hasReference
+          ? shared.preciseReferenceStrength
         : hasMask
           ? shared.inpaintStrength
           : hasImage
@@ -231,6 +254,7 @@ export function batchFromResult(
       referenceType: hasReference ? shared.preciseReferenceType : null,
       referenceFidelity: hasReference ? shared.preciseReferenceFidelity ?? null : null,
       preferSameOutfit: hasReference ? shared.preciseReferencePreferSameOutfit : null,
+      vibeInformationExtracted: hasVibe ? shared.vibeInformationExtracted : null,
     },
   };
 }

@@ -64,7 +64,7 @@ test('走代理模板：upscale 也经过 proxyUrl', async () => {
   assert.deepEqual(result.imageSize, { width: 4, height: 4 });
 });
 
-test('请求字段严格是 image / model / declared_blur_sigma，不带 scale 与尺寸', async () => {
+test('请求字段严格是 image + request JSON，不带 scale 与尺寸', async () => {
   let seen = null;
   const fakeFetch = async (url, init) => {
     seen = { url, init };
@@ -88,9 +88,13 @@ test('请求字段严格是 image / model / declared_blur_sigma，不带 scale �
 
   const form = seen.init.body;
   assert.ok(form instanceof FormData);
-  assert.deepEqual([...form.keys()].sort(), ['declared_blur_sigma', 'image', 'model']);
-  assert.equal(form.get('model'), 'nai-diffusion-5-curated');
-  assert.equal(form.get('declared_blur_sigma'), '0');
+  assert.deepEqual([...form.keys()].sort(), ['image', 'request']);
+  const request = JSON.parse(await form.get('request').text());
+  assert.deepEqual(request, {
+    image: 'image',
+    model: 'nai-diffusion-5-curated',
+    declared_blur_sigma: 0,
+  });
   const uploaded = form.get('image');
   assert.ok(uploaded instanceof Blob);
   assert.equal(uploaded.type, 'image/png');
