@@ -395,6 +395,7 @@ async function persistResult(task, response, batch) {
           : batch.shared.imageBlob
             ? 'img2img'
             : 'generate',
+      variation: Boolean(batch.shared.variation),
       sourceResultId: batch.shared.imageSourceResultId ?? null,
       referenceSourceResultId: batch.shared.referenceSourceResultId ?? null,
       preciseReferenceType: batch.shared.referenceImageBlob ? batch.shared.preciseReferenceType ?? null : null,
@@ -787,7 +788,7 @@ async function cloneResult(resultId, mode = 'replay') {
 }
 
 /** 从已有结果发起图生图 / 增强：底图作为新批次 Blob 保存，原图与原批次不动。 */
-async function img2imgResult(resultId, { strength, noise } = {}) {
+async function img2imgResult(resultId, { strength, noise, variation = false } = {}) {
   const result = state.results.find((item) => item.id === resultId) ?? null;
   if (!result?.blob) {
     setNotice({ type: 'error', text: '这条结果没有可读取的图片，无法发起图生图。' });
@@ -804,6 +805,7 @@ async function img2imgResult(resultId, { strength, noise } = {}) {
       mode: 'copy',
       imageBlob: result.blob,
       img2img: { strength, noise },
+      variation,
     });
   } catch (error) {
     setNotice({ type: 'error', text: error?.message ?? String(error) });
@@ -812,8 +814,15 @@ async function img2imgResult(resultId, { strength, noise } = {}) {
 
   await activateDraft(draft, {
     selectedResultId: result.id,
-    message: '已新建图生图批次：可调整 Strength / Noise，点「开始」发送',
+    message: variation
+      ? '已新建生成变体批次：默认 Strength 0.8 / Noise 0.1，可调整后点「开始」发送'
+      : '已新建图生图批次：可调整 Strength / Noise，点「开始」发送',
   });
+}
+
+/** 从已有结果创建官方语义的 Generate Variations：沿用原提示词，以结果图作为图生图底图。 */
+async function variationsResult(resultId) {
+  return img2imgResult(resultId, { strength: 0.8, noise: 0.1, variation: true });
 }
 
 /** 从已有结果发起局部重绘：遮罩作为新批次 Blob 保存，原图与原记录不动。 */
@@ -1625,6 +1634,7 @@ Object.assign(app.actions, {
   toggleViewerFollow,
   cloneResult,
   img2imgResult,
+  variationsResult,
   inpaintResult,
   preciseReferenceResult,
   vibeTransferResult,

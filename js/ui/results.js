@@ -707,6 +707,82 @@ export function createResultsView(app) {
     return (app.state.engineState?.tasks ?? []).find((task) => task.status === 'sending') ?? null;
   }
 
+  function resultSideButton(label, title, path, onclick, { disabled = false, danger = false } = {}) {
+    return h(
+      'button',
+      {
+        class: `btn ghost small viewer-side-action ${danger ? 'is-danger' : ''}`.trim(),
+        type: 'button',
+        title,
+        'aria-label': label,
+        disabled,
+        onclick: () => void onclick(),
+      },
+      icon(path, { size: 15 }),
+      h('span', {}, label),
+    );
+  }
+
+  /** 结果图专属操作轨道：只有 result 帧会创建，空态和生成中不会占位。 */
+  function buildResultSideActions(result, side) {
+    const left = side === 'left';
+    const items = left
+      ? [
+          resultSideButton(
+            '下载图片',
+            '选择下载原图，或下载移除 PNG 附加数据的清洁副本',
+            ICONS.download,
+            () => openDownloadOptions(result),
+          ),
+          resultSideButton(
+            '导出清洁副本',
+            '生成移除 PNG 文本块与 alpha LSB 参数的新副本；原图不变',
+            ICONS.sparkle,
+            () => downloadCleanCopy(result),
+          ),
+        ]
+      : [
+          resultSideButton(
+            '生成变体',
+            '用这张结果直接创建 Generate Variations：沿用原提示词，默认 Strength 0.8 / Noise 0.1',
+            ICONS.plus,
+            () => app.actions.variationsResult(result.id),
+          ),
+          resultSideButton(
+            '图生图 / 增强',
+            '用这张结果作为底图，新建图生图 / 增强批次',
+            ICONS.copy,
+            () => openImg2ImgDialog(result, app),
+          ),
+          resultSideButton(
+            '局部重绘',
+            '在这张结果上画遮罩，创建局部重绘批次',
+            ICONS.sparkle,
+            () => openInpaintDialog(result, app),
+          ),
+          resultSideButton(
+            '参考图',
+            '用这张结果创建 Precise Reference 参考图批次',
+            ICONS.zoom,
+            () => openPreciseReferenceDialog(result, app),
+          ),
+          vibeTransferSupport(result.model)
+            ? resultSideButton(
+                'Vibe Transfer',
+                '用这张 V4 / V4.5 结果创建 Vibe Transfer 批次；编码按源图与参数缓存',
+                ICONS.sparkle,
+                () => openVibeTransferDialog(result, app),
+              )
+            : null,
+        ];
+
+    return h(
+      'div',
+      { class: `viewer-side-actions viewer-side-actions-${side}`, 'aria-label': left ? '结果导出操作' : '结果再生成操作' },
+      items,
+    );
+  }
+
   function frameMode() {
     if (app.state.preview?.url || sendingTask()) return 'live';
     if (selected()) return 'result';
@@ -726,6 +802,7 @@ export function createResultsView(app) {
       ['文件', `${result.mime ?? '—'} · ${formatBytes(result.size ?? result.blob?.size ?? 0)}`],
       ['批次 / 组 / 任务', `${result.batchId ?? '—'} / ${result.groupId ?? '—'} / ${result.taskId ?? '—'}`],
       ['correlation id', result.correlationId ?? '—'],
+      ...(result.variation ? [['动作', 'Generate Variations · 图生图']] : []),
       ...(result.upscaledFrom
         ? [
             [
@@ -1225,7 +1302,13 @@ export function createResultsView(app) {
           showLightbox(urlFor(result));
         }
       });
-      return frame;
+      return h(
+        'div',
+        { class: 'viewer-result-layout' },
+        buildResultSideActions(result, 'left'),
+        frame,
+        buildResultSideActions(result, 'right'),
+      );
     }
 
     const noMatch = results().length > 0 && isFilterActive(filter) && filtered().length === 0;
@@ -1327,19 +1410,6 @@ export function createResultsView(app) {
       row.appendChild(
         h(
           'button',
-          {
-            class: 'btn ghost small',
-            type: 'button',
-            title: '选择下载原图，或下载移除 PNG 附加数据的清洁副本',
-            onclick: () => openDownloadOptions(result),
-          },
-          icon(ICONS.download, { size: 13 }),
-          '下载',
-        ),
-      );
-      row.appendChild(
-        h(
-          'button',
           { class: 'btn ghost small', type: 'button', onclick: () => openDetail(result) },
           '回查',
         ),
@@ -1421,6 +1491,7 @@ export function createResultsView(app) {
         'span',
         {},
         h('b', {}, app.state.modelLabel(result.model ?? '')),
+        result.variation ? ' · 生成变体' : '',
         result.upscale ? ` · 放大 ${result.upscale.factor ?? UPSCALE.factor}×` : '',
         ' · ',
         `${result.width ?? '?'}×${result.height ?? '?'}`,

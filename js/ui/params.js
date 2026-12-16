@@ -416,6 +416,24 @@ export function createParamsView(app) {
     );
 
     wrapper.appendChild(
+      h(
+        'div',
+        { class: 'prompt-group-add' },
+        h(
+          'button',
+          {
+            class: 'icon-btn prompt-add-group',
+            type: 'button',
+            title: '在正向提示词下方新增一组',
+            'aria-label': '新增一组提示词',
+            onclick: () => app.actions.addGroup(),
+          },
+          icon(ICONS.plus, { size: 17 }),
+        ),
+      ),
+    );
+
+    wrapper.appendChild(
       buildPromptField(group, {
         field: 'negative',
         title: '负向提示词',
@@ -995,8 +1013,14 @@ export function createParamsView(app) {
         h(
           'div',
           { class: 'stack', style: { gap: '8px' } },
-          h('div', { class: 'field-label' }, '图生图底图'),
-          h('div', { class: 'hint' }, '这批次会把来源结果作为底图发送；原图与原记录不改。'),
+          h('div', { class: 'field-label' }, shared.variation ? '生成变体' : '图生图底图'),
+          h(
+            'div',
+            { class: 'hint' },
+            shared.variation
+              ? '来源：已有结果；沿用原提示词，默认 Strength 0.8 / Noise 0.1。'
+              : '这批次会把来源结果作为底图发送；原图与原记录不改。',
+          ),
           makeImageRange('strength', 'Strength（改变程度）', '越低越接近底图；越高越允许提示词改动构图。', sourceStrength),
           makeImageRange('noise', 'Noise（细节噪声）', '可增加新细节；过高可能产生伪影。', sourceNoise),
           h('div', { class: 'hint warn-text' }, '图生图可能消耗 Anlas；是否免费以官方扣费为准，本项目不估算金额。'),

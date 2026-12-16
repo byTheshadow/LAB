@@ -143,6 +143,7 @@ export function batchFromResult(
     preciseReference = null,
     vibeEncoding = null,
     vibeTransfer = null,
+    variation = false,
   } = {},
 ) {
   if (!result || typeof result !== 'object') {
@@ -169,6 +170,7 @@ export function batchFromResult(
   if (hasImage) {
     shared.imageBlob = imageBlob;
     shared.imageSourceResultId = result.id ?? null;
+    shared.variation = Boolean(variation);
     shared.img2imgStrength = clampImg2ImgValue(img2img?.strength, 'strength') ?? IMG2IMG.strength.default;
     shared.img2imgNoise = clampImg2ImgValue(img2img?.noise, 'noise') ?? IMG2IMG.noise.default;
     shared.samplesPerRequest = 1;
@@ -227,7 +229,7 @@ export function batchFromResult(
 
   return {
     id: id('batch'),
-    name: `${hasVibe ? 'Vibe Transfer' : hasReference ? '参考图' : hasMask ? '局部重绘' : hasImage ? '图生图' : kind === 'replay' ? '复跑' : '复制'} · seed ${result.seed ?? '—'}`,
+    name: `${hasVibe ? 'Vibe Transfer' : hasReference ? '参考图' : hasMask ? '局部重绘' : hasImage ? variation ? '生成变体' : '图生图' : kind === 'replay' ? '复跑' : '复制'} · seed ${result.seed ?? '—'}`,
     createdAt: stamp,
     updatedAt: stamp,
     status: BatchStatus.draft,
@@ -235,12 +237,13 @@ export function batchFromResult(
     shared,
     groups: [group],
     origin: {
-      kind: hasVibe ? 'vibe-transfer' : hasReference ? 'precise-reference' : hasMask ? 'infill' : hasImage ? 'img2img' : kind,
+      kind: hasVibe ? 'vibe-transfer' : hasReference ? 'precise-reference' : hasMask ? 'infill' : hasImage ? variation ? 'variation' : 'img2img' : kind,
       resultId: result.id ?? null,
       batchId: result.batchId ?? null,
       taskId: result.taskId ?? null,
       seed: result.seed ?? null,
       action: hasVibe || hasReference ? 'generate' : hasMask ? 'infill' : hasImage ? 'img2img' : null,
+      variation: hasImage ? Boolean(variation) : false,
       strength: hasVibe
         ? shared.vibeStrength
         : hasReference

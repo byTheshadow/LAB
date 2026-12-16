@@ -128,3 +128,48 @@ test('从结果发起图生图：保留来源 ID，默认值可被覆盖且不�
   assert.equal(cloned.shared.samplesPerRequest, 1);
   assert.equal(result.params.image, undefined);
 });
+
+test('生成变体使用图生图语义并固定官方默认 Strength / Noise', () => {
+  const source = imageBlob();
+  const result = {
+    id: 'result-variation-origin',
+    batchId: 'batch-origin',
+    groupId: 'group-origin',
+    taskId: 'task-origin',
+    model: 'nai-diffusion-5-curated',
+    seed: 789,
+    width: 832,
+    height: 1216,
+    promptRaw: 'portrait, warm light',
+    negative: 'blurry',
+    params: {
+      width: 832,
+      height: 1216,
+      steps: 28,
+      scale: 5,
+      sampler: 'k_euler_ancestral',
+      qualityPresetId: 'standard',
+      ucPresetId: 'heavy',
+      negative_prompt: 'blurry',
+      n_samples: 1,
+    },
+  };
+
+  const variation = batchFromResult(result, {
+    mode: 'copy',
+    imageBlob: source,
+    img2img: { strength: 0.8, noise: 0.1 },
+    variation: true,
+    id: (kind) => `new-${kind}`,
+  });
+
+  assert.equal(variation.name, '生成变体 · seed 789');
+  assert.equal(variation.origin.kind, 'variation');
+  assert.equal(variation.origin.action, 'img2img');
+  assert.equal(variation.origin.variation, true);
+  assert.equal(variation.shared.variation, true);
+  assert.equal(variation.shared.imageSourceResultId, result.id);
+  assert.equal(variation.shared.img2imgStrength, 0.8);
+  assert.equal(variation.shared.img2imgNoise, 0.1);
+  assert.equal(variation.shared.samplesPerRequest, 1);
+});

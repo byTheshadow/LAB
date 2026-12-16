@@ -753,6 +753,27 @@ input[type="checkbox"] {
   padding: 2px 9px;
 }
 
+.prompt-group-add {
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+  margin-top: -4px;
+}
+
+.prompt-add-group {
+  width: 28px;
+  height: 28px;
+  color: var(--blue-ink);
+  border-color: var(--line-strong);
+  background: rgba(255, 255, 255, 0.58);
+}
+
+.prompt-add-group:hover {
+  color: var(--blue-ink);
+  background: var(--blue-tint);
+  border-color: var(--blue);
+}
+
 /* 全屏提示词编辑：容器级浮层，沿用弹窗的圆角 / 阴影 / 玻璃舞台，不新增颜色 */
 .prompt-full-backdrop {
   position: fixed;
@@ -1835,6 +1856,46 @@ input[type="range"]::-moz-range-thumb {
   font-size: var(--fs-sm);
   color: var(--ink-3);
   max-width: 260px;
+}
+
+/* 结果帧两侧的操作轨道：只有已生成结果才渲染，保持图片是视觉中心。 */
+.viewer-result-layout {
+  width: min(100%, 720px);
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(92px, 1fr) auto minmax(92px, 1fr);
+  align-items: center;
+  justify-items: center;
+  gap: 12px;
+}
+
+.viewer-side-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 8px;
+  min-width: 92px;
+  max-width: 122px;
+}
+
+.viewer-side-action {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  gap: 5px;
+  white-space: normal;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.viewer-side-action svg {
+  flex: none;
+}
+
+.viewer-side-action.is-danger {
+  color: var(--red-ink);
 }
 
 /* 工具条与元信息 */
@@ -2934,6 +2995,36 @@ pre.text-block {
   .viewer {
     padding: 10px 10px 2px;
     min-height: 46vh;
+  }
+  .viewer-result-layout {
+    height: auto;
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      'frame'
+      'left'
+      'right';
+    gap: 8px;
+    padding: 4px 0;
+  }
+  .viewer-result-layout > .frame {
+    grid-area: frame;
+  }
+  .viewer-side-actions-left {
+    grid-area: left;
+  }
+  .viewer-side-actions-right {
+    grid-area: right;
+  }
+  .viewer-side-actions {
+    width: min(100%, 360px);
+    max-width: none;
+    min-width: 0;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .viewer-side-action {
+    width: auto;
+    flex: 1 1 108px;
   }
   .tools {
     padding: 6px 10px 2px;
