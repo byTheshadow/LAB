@@ -607,10 +607,10 @@ export function createResultsView(app) {
     }
     if (event.key === 'ArrowLeft') {
       event.preventDefault();
-      navigateResult(1);
+      navigateResult(-1);
     } else if (event.key === 'ArrowRight') {
       event.preventDefault();
-      navigateResult(-1);
+      navigateResult(1);
     }
   });
 
@@ -1421,7 +1421,7 @@ export function createResultsView(app) {
         type: 'button',
         disabled: list.length < 2,
         onclick: () => {
-          const next = list[(index + 1 + list.length) % list.length];
+          const next = list[(index - 1 + list.length) % list.length];
           if (next) app.actions.selectResult(next.id);
         },
       },
@@ -1435,7 +1435,7 @@ export function createResultsView(app) {
         type: 'button',
         disabled: list.length < 2,
         onclick: () => {
-          const target = list[(index - 1 + list.length) % list.length];
+          const target = list[(index + 1 + list.length) % list.length];
           if (target) app.actions.selectResult(target.id);
         },
       },
