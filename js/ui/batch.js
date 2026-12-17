@@ -12,6 +12,8 @@ import { countImages, samplesPerRequest } from '../queue/plan.js';
 
 export function createBatchView(app) {
   const root = h('div', { class: 'panel batch-panel' });
+  let batchDeleteMode = false;
+  const selectedBatchIds = new Set();
 
   /**
    * 组行的操作菜单（2026-12-11）：右键组行、或点行上的复制按钮都走这里。
@@ -89,6 +91,21 @@ export function createBatchView(app) {
       h(
         'button',
         {
+          class: 'btn ghost small',
+          type: 'button',
+          title: locked ? '运行中不能删除批次，先停止' : '选择多个批次删除',
+          disabled: locked,
+          onclick: () => {
+            batchDeleteMode = !batchDeleteMode;
+            selectedBatchIds.clear();
+            render();
+          },
+        },
+        batchDeleteMode ? '取消批量删除' : '批量删除',
+      ),
+      h(
+        'button',
+        {
           class: 'icon-btn',
           type: 'button',
           title: locked ? '运行中不能删除批次，先停止' : '删除当前批次（结果图保留）',
@@ -130,24 +147,71 @@ export function createBatchView(app) {
     body.appendChild(h('div', { class: 'batch-name' }, nameInput));
 
     const batches = app.state.batches?.length ? app.state.batches : [batch];
-    const select = h(
-      'select',
+    const picker = h(
+      'button',
       {
-        class: 'batch-select',
+        class: 'batch-picker',
+        type: 'button',
         title: locked ? '运行中不能切换批次，先停止' : '切换历史批次',
         'aria-label': '切换历史批次',
         disabled: locked,
-        onchange: (event) => app.actions.switchBatch(event.target.value),
+        'aria-haspopup': 'menu',
+        onclick: (event) => {
+          const target = event.currentTarget;
+          openContextMenu({
+            x: target.getBoundingClientRect().left,
+            y: target.getBoundingClientRect().bottom + 6,
+            title: '切换批次',
+            trigger: target,
+            items: batches.map((item) => ({
+              label: item.name || '未命名批次',
+              hint: `${statusLabel(item.id === batch.id ? batch.status : item.status)}${item.id === batch.id ? ' · 当前' : ''}`,
+              onSelect: () => app.actions.switchBatch(item.id),
+            })),
+          });
+        },
       },
-      batches.map((item) =>
-        h(
-          'option',
-          { value: item.id, selected: item.id === batch.id },
-          `${item.name || '未命名'} · ${statusLabel(item.id === batch.id ? batch.status : item.status)}`,
-        ),
-      ),
+      h('span', {}, `${batch.name || '未命名批次'} · ${statusLabel(batch.status)}`),
+      icon(ICONS.chevronDown, { size: 14 }),
     );
-    body.appendChild(h('div', { class: 'batch-switch' }, select));
+    body.appendChild(h('div', { class: 'batch-switch' }, picker));
+
+    if (batchDeleteMode) {
+      const picker = h('div', { class: 'stack batch-delete-picker' });
+      for (const item of batches) {
+        const checkbox = h('input', {
+          type: 'checkbox',
+          checked: selectedBatchIds.has(item.id),
+          'aria-label': `选择批次 ${item.name || '未命名'}`,
+          onchange: (event) => {
+            if (event.target.checked) selectedBatchIds.add(item.id);
+            else selectedBatchIds.delete(item.id);
+            render();
+          },
+        });
+        picker.appendChild(
+          h('label', { class: 'check-row' }, checkbox, h('span', {}, `${item.name || '未命名'} · ${statusLabel(item.id === batch.id ? batch.status : item.status)}`)),
+        );
+      }
+      picker.appendChild(
+        h(
+          'button',
+          {
+            class: 'btn danger small',
+            type: 'button',
+            disabled: selectedBatchIds.size === 0,
+            onclick: async () => {
+              const ids = [...selectedBatchIds];
+              batchDeleteMode = false;
+              selectedBatchIds.clear();
+              await app.actions.deleteBatches(ids);
+            },
+          },
+          `删除所选（${selectedBatchIds.size}）`,
+        ),
+      );
+      body.appendChild(picker);
+    }
 
     const total = countImages(batch);
     const requests = totalOf(batch);

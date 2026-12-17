@@ -12,7 +12,7 @@
 export const DISCLAIMER = {
   tool: '梦境实验室',
   author: 'shadow',
-  updated: '2026-12-11',
+  updated: '2026-12-17',
   intro:
     '《梦境实验室》是一个个人开发的辅助工具，主要用于辅助创作和素材整理。',
   nonAffiliation:

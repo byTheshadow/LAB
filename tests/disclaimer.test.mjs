@@ -55,9 +55,9 @@ test('Markdown 文档包含同样的关键句（两边不走散）', async () =>
 
 test('更新日期两边一致，且是完整日期', async () => {
   const md = await readFile(mdPath, 'utf8');
-  assert.equal(DISCLAIMER.updated, '2026-12-11');
+  assert.equal(DISCLAIMER.updated, '2026-12-17');
   assert.ok(md.includes(DISCLAIMER.updated), '免责声明.md 的最后更新日期与站内不一致');
-  assert.match(disclaimerMeta(), /梦境实验室 · 作者 shadow · 最后更新 2026-12-11/);
+  assert.match(disclaimerMeta(), /梦境实验室 · 作者 shadow · 最后更新 2026-12-17/);
 });
 
 test('外链都是 https，且指向可核对的出处', () => {

@@ -787,6 +787,24 @@ export function createParamsView(app) {
     const model = getModel(shared.model);
     const wrapper = h('div', { class: 'stack', style: { gap: '12px' } });
 
+    wrapper.appendChild(
+      h(
+        'div',
+        { class: 'range-row' },
+        h(
+          'button',
+          {
+            class: 'btn ghost small',
+            type: 'button',
+            title: '把当前共用参数保存为以后新建批次的默认值',
+            onclick: () => app.actions.saveSharedDefaults(),
+          },
+          '保存为新批次默认值',
+        ),
+        h('span', { class: 'hint' }, '新建批次会自动带入（底图 / 遮罩等一次性来源不会保存）'),
+      ),
+    );
+
     /** 一行状态：硬错误（拦发送）优先，其次「超出官方范围」提醒（不拦）。 */
     const statusLine = h('div', { class: 'hint' });
     function syncWarnings() {

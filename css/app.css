@@ -408,13 +408,46 @@ button {
   display: flex;
 }
 
-.batch-select {
+.batch-delete-picker {
+  gap: 6px;
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.42);
+}
+
+.batch-delete-picker .check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 2px;
+  font-size: var(--fs-sm);
+}
+
+.batch-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   width: 100%;
   max-width: none;
   padding: 6px 30px 6px 12px;
   font-size: var(--fs-sm);
   border-radius: var(--pill);
   color: var(--ink-2);
+  text-align: left;
+}
+
+.batch-picker span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-picker svg {
+  flex: none;
 }
 
 .panel-sub {

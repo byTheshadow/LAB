@@ -12,6 +12,28 @@ const SETTINGS_KEY = 'nai-studio:settings:v1';
 const TOKEN_KEY = 'nai-studio:token';
 const CONFIRM_KEY = 'nai-studio:auto-queue-confirmed:v1';
 
+// 只保存能跨批次复用的共用参数；底图、遮罩、参考图等 Blob / 一次性来源不进入默认值。
+const SHARED_DEFAULT_FIELDS = [
+  'model',
+  'width',
+  'height',
+  'steps',
+  'scale',
+  'cfgRescale',
+  'sampler',
+  'qualityPresetId',
+  'ucPresetId',
+  'seedMode',
+  'seed',
+  'intervalMode',
+  'intervalSec',
+  'samplesPerRequest',
+  'auto',
+  'transparent',
+  'modelMode',
+  'promptPrefix',
+];
+
 export const DEFAULT_SETTINGS = {
   apiBaseUrl: OFFICIAL_BASE_URL,
   proxyUrl: '',
@@ -86,6 +108,27 @@ export function saveSettings(patch) {
   const next = { ...loadSettings(), ...(patch ?? {}) };
   storageSet(local(), SETTINGS_KEY, JSON.stringify(next));
   return next;
+}
+
+export function loadSharedDefaults(modelId) {
+  const defaults = loadSettings().sharedDefaults;
+  const value = defaults && typeof defaults === 'object' ? defaults[modelId] : null;
+  return value && typeof value === 'object' ? { ...value } : {};
+}
+
+export function saveSharedDefaults(modelId, shared) {
+  if (!modelId || !shared || typeof shared !== 'object') return {};
+  const snapshot = {};
+  for (const field of SHARED_DEFAULT_FIELDS) {
+    if (shared[field] !== undefined) snapshot[field] = shared[field];
+  }
+  const settings = loadSettings();
+  const sharedDefaults = settings.sharedDefaults && typeof settings.sharedDefaults === 'object'
+    ? { ...settings.sharedDefaults }
+    : {};
+  sharedDefaults[modelId] = snapshot;
+  saveSettings({ sharedDefaults });
+  return snapshot;
 }
 
 export function getToken() {

@@ -586,6 +586,34 @@ export function createResultsView(app) {
 
   let lastFrameKey = '';
 
+  /** 预览状态下按左右键切图；输入框、弹窗和生成中不抢键盘。 */
+  function navigateResult(direction) {
+    if (frameMode() !== 'result' || document.querySelector('.modal-backdrop, .lightbox')) return;
+    const list = filtered();
+    if (list.length < 2) return;
+    const currentId = app.state.selectedResultId;
+    const currentIndex = list.findIndex((item) => item.id === currentId);
+    const start = currentIndex >= 0 ? currentIndex : 0;
+    const nextIndex = (start + direction + list.length) % list.length;
+    const next = list[nextIndex];
+    if (next && next.id !== currentId) app.actions.selectResult(next.id);
+  }
+
+  document.addEventListener('keydown', (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const target = event.target;
+    if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName))) {
+      return;
+    }
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      navigateResult(1);
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      navigateResult(-1);
+    }
+  });
+
   function results() {
     return app.state.results ?? [];
   }
@@ -1548,6 +1576,7 @@ export function createResultsView(app) {
         ' · ',
         formatDate(result.createdAt),
         result.promptRaw ? ` · ${result.promptRaw}` : '',
+        h('span', { class: 'hint viewer-keyboard-hint' }, ' · ← / → 切图'),
       );
     }
     const live = sendingTask();
@@ -1669,6 +1698,8 @@ export function createResultsView(app) {
 
     const current = selected();
     let thumbs = film.querySelector('.film-thumbs');
+    const filmScrollLeft = film.scrollLeft;
+    const thumbsScrollLeft = thumbs?.scrollLeft ?? 0;
     if (!thumbs) {
       clear(film);
       thumbs = h('div', { class: 'film-thumbs' });
@@ -1690,6 +1721,10 @@ export function createResultsView(app) {
       next.push(btn);
     }
     thumbs.replaceChildren(...next);
+    // 选图会触发一次结果查看器重绘，但不能把用户已经滑到 B / 中间位置的胶片条
+    // 重置到开头；响应式布局下外层和内层都可能是滚动容器。
+    film.scrollLeft = filmScrollLeft;
+    thumbs.scrollLeft = thumbsScrollLeft;
   }
 
   function renderViewer() {

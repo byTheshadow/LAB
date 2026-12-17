@@ -43,6 +43,8 @@ import { getVibeEncoding, saveVibeEncoding } from './data/vibe-cache.js';
 import {
   loadSettings,
   saveSettings as persistSettings,
+  loadSharedDefaults,
+  saveSharedDefaults as persistSharedDefaults,
   getToken,
   setToken,
   isAutoQueueConfirmed,
@@ -141,7 +143,10 @@ function createGroup() {
 }
 
 function createDraft() {
-  const shared = defaultSharedFor(DEFAULT_MODEL_ID);
+  const shared = {
+    ...defaultSharedFor(DEFAULT_MODEL_ID),
+    ...loadSharedDefaults('__newBatch__'),
+  };
   return {
     id: newId('batch'),
     name: '未命名批次',
@@ -715,45 +720,66 @@ async function newBatch() {
 async function deleteBatch() {
   const batch = state.batch;
   if (!batch) return;
+  await deleteBatches([batch.id]);
+}
+
+/** 批量删除批次：只删批次与任务记录，已生成的结果图继续保留在历史里。 */
+async function deleteBatches(ids) {
+  const wanted = [...new Set(Array.isArray(ids) ? ids.filter(Boolean) : [])];
+  if (wanted.length === 0) return;
   if (engine.running) {
     toast('运行中不能删除批次，先停止');
     return;
   }
 
-  let tasks = state.tasks ?? [];
-  try {
-    const stored = await listTasks(batch.id);
-    if (stored.length > 0) tasks = stored;
-  } catch {
-    // 读不到就用内存里的；删除仍继续。
+  const batches = await listBatches().catch(() => state.batches ?? []);
+  const targets = batches.filter((item) => wanted.includes(item.id));
+  if (targets.length === 0) return;
+  const taskCounts = [];
+  for (const target of targets) {
+    const tasks = await listTasks(target.id).catch(() => target.id === state.batch?.id ? state.tasks ?? [] : []);
+    taskCounts.push(tasks.length);
   }
 
   const ok = await openModal({
-    title: `删除批次「${batch.name || '未命名批次'}」？`,
-    body: `会删除这个批次与它的 ${tasks.length} 条任务记录；已经生成的结果图会留在结果历史里，不会删图。`,
+    title: `删除选中的 ${targets.length} 个批次？`,
+    body: `会删除批次与 ${taskCounts.reduce((sum, count) => sum + count, 0)} 条任务记录；已经生成的结果图会留在结果历史里，不会删图。`,
     confirmLabel: '删除批次',
     danger: true,
   });
   if (!ok) return;
 
-  const id = batch.id;
-  for (const task of tasks) {
-    await dbRemove('tasks', task.id).catch(() => {});
+  for (const target of targets) {
+    const tasks = await listTasks(target.id).catch(() => target.id === state.batch?.id ? state.tasks ?? [] : []);
+    for (const task of tasks) await dbRemove('tasks', task.id).catch(() => {});
+    await dbDeleteBatch(target.id).catch(() => {});
   }
-  await dbDeleteBatch(id).catch(() => {});
 
-  state.tasks = [];
   const remaining = await listBatches().catch(() => []);
   state.batches = remaining;
 
-  if (remaining.length > 0) {
-    await switchBatch(remaining[remaining.length - 1].id);
+  if (wanted.includes(state.batch?.id)) {
+    state.tasks = [];
+    if (remaining.length > 0) {
+      await switchBatch(remaining[remaining.length - 1].id);
+    } else {
+      await newBatch();
+    }
   } else {
-    await newBatch();
+    await refreshBatchList();
+    batchView.render();
+    shell.render();
   }
   await refreshBatchList();
   batchView.render();
-  toast('已删除批次；结果图仍保留在历史里');
+  toast(`已删除 ${targets.length} 个批次；结果图仍保留在历史里`);
+}
+
+function saveSharedDefaults() {
+  const shared = state.batch?.shared;
+  if (!shared) return;
+  persistSharedDefaults('__newBatch__', shared);
+  toast('已保存为新批次默认共用参数');
 }
 
 /**
@@ -1612,6 +1638,8 @@ Object.assign(app.actions, {
   setAutoConfirmed,
   newBatch,
   deleteBatch,
+  deleteBatches,
+  saveSharedDefaults,
   rerunBatch,
   switchBatch,
   selectGroup,
