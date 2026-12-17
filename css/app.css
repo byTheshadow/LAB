@@ -425,6 +425,19 @@ button {
   font-size: var(--fs-sm);
 }
 
+.batch-delete-picker .check-row input[type='checkbox'] {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+}
+
+.batch-delete-picker .check-row span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .batch-picker {
   display: flex;
   align-items: center;
@@ -435,8 +448,18 @@ button {
   padding: 6px 30px 6px 12px;
   font-size: var(--fs-sm);
   border-radius: var(--pill);
-  color: var(--ink-2);
+  border: 1px solid rgba(91, 134, 255, 0.48);
+  background: var(--blue-tint);
+  color: var(--blue-ink);
+  box-shadow: 0 8px 18px -16px rgba(63, 99, 217, 0.8);
   text-align: left;
+}
+
+.batch-picker:hover,
+.batch-picker:focus-visible {
+  border-color: var(--blue);
+  background: rgba(91, 134, 255, 0.18);
+  color: var(--blue-ink);
 }
 
 .batch-picker span {
