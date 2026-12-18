@@ -146,7 +146,11 @@ export function openContextMenu({ x = 0, y = 0, title = '', items = [], trigger 
       enabled[(index + step + enabled.length) % enabled.length].focus();
     }
   };
-  const onScroll = () => closeContextMenu();
+  const onScroll = (event) => {
+    // 捕获阶段会同时收到菜单自身的 overflow 滚动；菜单内部滚动不能把菜单关掉。
+    if (event?.target && layer.contains(event.target)) return;
+    closeContextMenu();
+  };
   const onResize = () => closeContextMenu();
 
   document.addEventListener('keydown', onKey, true);
