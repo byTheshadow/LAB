@@ -113,11 +113,13 @@ export function createParamsView(app) {
 
   const histories = new Map();
   let historyBatchId = null;
+  let sharedPromptHistory = null;
 
   function historyFor(group, field) {
     const currentBatch = batch();
     if (historyBatchId !== (currentBatch?.id ?? null)) {
       histories.clear();
+      sharedPromptHistory = null;
       historyBatchId = currentBatch?.id ?? null;
     }
     const read = () => (field === 'prompt' ? group.prompt ?? '' : group.negative ?? '');
@@ -131,6 +133,13 @@ export function createParamsView(app) {
       history.reset(read());
     }
     return history;
+  }
+
+  function sharedPromptHistoryFor(shared) {
+    const value = typeof shared?.promptPrefix === 'string' ? shared.promptPrefix : '';
+    if (!sharedPromptHistory) sharedPromptHistory = createPromptHistory(value);
+    else if (sharedPromptHistory.value !== value) sharedPromptHistory.reset(value);
+    return sharedPromptHistory;
   }
 
   function buildPromptField(group, { field, title, placeholder, rows, afterChange }) {
@@ -1135,6 +1144,7 @@ export function createParamsView(app) {
     // 全局正向词（所有组共用）：拼在画师串之前、本组 prompt 之前。
     // 输入时不整块重画（会丢焦点与光标），只同步下面那行「实际拼装顺序」预览；
     // 预览直接复用请求构造里的 composePositiveText，不手抄拼装规则，避免与真实请求漂移。
+    const prefixHistory = sharedPromptHistoryFor(shared);
     const prefixPreview = h('div', { class: 'hint' });
     function syncPrefixPreview() {
       const composed = composePositiveText({
@@ -1148,6 +1158,24 @@ export function createParamsView(app) {
       });
       prefixPreview.textContent = `实际拼装顺序：${composed || '（空）'}`;
     }
+    const prefixUndo = h('button', {
+      class: 'btn ghost small',
+      type: 'button',
+      title: '撤销（Ctrl+Z）',
+      onclick: () => {
+        prefixHistory.undo();
+        syncPrefix();
+      },
+    }, '撤销');
+    const prefixRedo = h('button', {
+      class: 'btn ghost small',
+      type: 'button',
+      title: '重做（Ctrl+Shift+Z / Ctrl+Y）',
+      onclick: () => {
+        prefixHistory.redo();
+        syncPrefix();
+      },
+    }, '重做');
     const prefixInput = h(
       'textarea',
       {
@@ -1155,20 +1183,38 @@ export function createParamsView(app) {
         placeholder: '所有组共用的正向词（留空 = 不拼）。例如常用画风 / 通用质量描述。',
         'aria-label': '全局正向词（所有组共用）',
         oninput: (event) => {
-          shared.promptPrefix = event.target.value;
-          syncPrefixPreview();
+          prefixHistory.change(event.target.value);
+          syncPrefix();
           app.actions.scheduleDraftSave();
         },
+        onkeydown: (event) => {
+          if (!(event.ctrlKey || event.metaKey)) return;
+          const key = String(event.key ?? '').toLowerCase();
+          if (key === 'z' || key === 'y') {
+            event.preventDefault();
+            if (key === 'y' || event.shiftKey) prefixHistory.redo();
+            else prefixHistory.undo();
+            syncPrefix();
+          }
+        },
       },
-      typeof shared.promptPrefix === 'string' ? shared.promptPrefix : '',
+      prefixHistory.value,
     );
-    syncPrefixPreview();
+    function syncPrefix() {
+      shared.promptPrefix = prefixHistory.value;
+      prefixInput.value = prefixHistory.value;
+      prefixUndo.disabled = !prefixHistory.canUndo();
+      prefixRedo.disabled = !prefixHistory.canRedo();
+      syncPrefixPreview();
+    }
+    syncPrefix();
     wrapper.appendChild(
       h(
         'div',
         { class: 'field' },
         fieldLabel('全局正向词（所有组共用）', HELP.promptPrefix),
         prefixInput,
+        h('div', { class: 'prompt-tools' }, prefixUndo, prefixRedo),
         prefixPreview,
       ),
     );
